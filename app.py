@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V279 (Same Column & Same Dozen exactly 3 times in 250 Spins)."""
+"""Roulette bot — V280 (Same Column & Same Dozen exactly 4 times in 250 Spins)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V279"
+BOT_VERSION = "V280"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -100,11 +100,11 @@ def analyze_same_column(history: list[int]) -> str:
         if get_column(num) == get_column(next_num):
             counter[num] += 1
 
-    lines = ["🎯 <b>الأرقام التي يتبعها رقم من نفس العمود (3 مرات في آخر 250 لفة):</b>\n"]
+    lines = ["🎯 <b>الأرقام التي يتبعها رقم من نفس العمود (4 مرات في آخر 250 لفة):</b>\n"]
     has_data = False
     for num in sorted(counter.keys()):
         count = counter[num]
-        if count == 3: # الشرط: 3 مرات فقط
+        if count == 4: # الشرط: 4 مرات فقط
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
             lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): تبعه رقم من نفس العمود <b>{count}</b> مرات.")
@@ -124,11 +124,11 @@ def analyze_same_dozen(history: list[int]) -> str:
         if get_dozen(num) == get_dozen(next_num):
             counter[num] += 1
 
-    lines = ["🎯 <b>الأرقام التي يتبعها رقم من نفس المربع (3 مرات في آخر 250 لفة):</b>\n"]
+    lines = ["🎯 <b>الأرقام التي يتبعها رقم من نفس المربع (4 مرات في آخر 250 لفة):</b>\n"]
     has_data = False
     for num in sorted(counter.keys()):
         count = counter[num]
-        if count == 3: # الشرط: 3 مرات فقط
+        if count == 4: # الشرط: 4 مرات فقط
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
             lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): تبعه رقم من نفس المربع <b>{count}</b> مرات.")
@@ -210,7 +210,7 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يرسل تقريرين: (نفس العمود، ونفس المربع).\n"
-        f"• يعرض الأرقام التي تكررت 3 مرات فقط في آخر 250 لفة.\n"
+        f"• يعرض الأرقام التي تكررت 4 مرات فقط في آخر 250 لفة.\n"
         f"• يضع علامة 🟢 على الرقم إذا كان هو آخر رقم طاح.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
