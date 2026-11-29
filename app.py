@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V281 (Column Love: Strongest & Weakest Colors 4-10 times)."""
+"""Roulette bot — V282 (Column & Dozen Love for Strong/Weak Colors)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V281"
+BOT_VERSION = "V282"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -51,6 +51,12 @@ def get_column(n: int) -> int:
     if n % 3 == 1: return 1
     if n % 3 == 2: return 2
     return 3
+
+def get_dozen(n: int) -> int:
+    if 1 <= n <= 12: return 1
+    if 13 <= n <= 24: return 2
+    if 25 <= n <= 36: return 3
+    return 0
 
 # ============ PARSING ============
 def parse_numbers(text: str) -> list[int]:
@@ -90,15 +96,15 @@ def get_strong_weak_colors(history: list[int]) -> tuple[str, str]:
         return "RED", "BLACK"
     return "BLACK", "RED"
 
-def analyze_column_love(history: list[int], target_color: str) -> str:
+def analyze_love(history: list[int], target_color: str, mode: str) -> str:
     """
-    يحلل محبة العمود (نفس العمود) لأرقام لون معين.
-    يعرض الأرقام التي تكرر معها هذا السيناريو من 4 إلى 10 مرات.
+    يحلل محبة العمود أو المربع لأرقام لون معين.
+    mode: "column" أو "dozen".
     """
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
-    love_col = Counter()
+    love_counter = Counter()
 
     for i in range(len(recent) - 1):
         num = recent[i]
@@ -107,15 +113,19 @@ def analyze_column_love(history: list[int], target_color: str) -> str:
         if num == 0 or next_num == 0: continue
         if get_color(num) != target_color: continue
             
-        # محبة العمود (نفس العمود)
-        if get_column(num) == get_column(next_num):
-            love_col[num] += 1
+        if mode == "column":
+            if get_column(num) == get_column(next_num):
+                love_counter[num] += 1
+        elif mode == "dozen":
+            if get_dozen(num) == get_dozen(next_num):
+                love_counter[num] += 1
 
-    lines = ["❤️ <b>محبة العمود (من 4 إلى 10 مرات في آخر 250 لفة):</b>\n"]
+    title = "محبة العمود" if mode == "column" else "محبة المربع"
+    lines = [f"❤️ <b>{title} (من 4 إلى 10 مرات في آخر 250 لفة):</b>\n"]
     has_data = False
     
-    for num in sorted(love_col.keys()):
-        count = love_col[num]
+    for num in sorted(love_counter.keys()):
+        count = love_counter[num]
         if 4 <= count <= 10:
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
@@ -199,7 +209,7 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يرسل تقريرين: (محبة العمود للون الأقوى، ومحبة العمود للون الأضعف).\n"
+        f"• يرسل 4 تقارير: (محبة العمود للأقوى، محبة المربع للأقوى، محبة العمود للأضعف، محبة المربع للأضعف).\n"
         f"• يعرض الأرقام التي تكررت من 4 إلى 10 مرات في آخر 250 لفة.\n"
         f"• يضع علامة 🟢 على الرقم إذا كان هو آخر رقم طاح.\n\n"
         f"<b>الاستخدام:</b>\n"
@@ -246,11 +256,17 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     strong_ar = get_color_ar(strong_color)
     weak_ar = get_color_ar(weak_color)
 
-    # 1. محبة العمود للون الأقوى
-    send(chat_id, f"{header}🔥 <b>اللون الأقوى: {strong_ar}</b>\n\n{analyze_column_love(history, strong_color)}")
+    # 1. الأقوى (العمود)
+    send(chat_id, f"{header}🔥 <b>اللون الأقوى: {strong_ar}</b>\n\n{analyze_love(history, strong_color, 'column')}")
 
-    # 2. محبة العمود للون الأضعف
-    send(chat_id, f"🧊 <b>اللون الأضعف: {weak_ar}</b>\n\n{analyze_column_love(history, weak_color)}")
+    # 2. الأقوى (المربع)
+    send(chat_id, f"🔥 <b>اللون الأقوى: {strong_ar}</b>\n\n{analyze_love(history, strong_color, 'dozen')}")
+
+    # 3. الأضعف (العمود)
+    send(chat_id, f"🧊 <b>اللون الأضعف: {weak_ar}</b>\n\n{analyze_love(history, weak_color, 'column')}")
+
+    # 4. الأضعف (المربع)
+    send(chat_id, f"🧊 <b>اللون الأضعف: {weak_ar}</b>\n\n{analyze_love(history, weak_color, 'dozen')}")
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
