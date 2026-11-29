@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V282 (Column & Dozen Love for Strong/Weak Colors)."""
+"""Roulette bot — V283 (Column & Dozen Love for Strong/Weak Colors in 300 Spins)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V282"
+BOT_VERSION = "V283"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -89,7 +89,8 @@ def parse_numbers(text: str) -> list[int]:
 
 # ============ CORE LOGIC ============
 def get_strong_weak_colors(history: list[int]) -> tuple[str, str]:
-    recent = history[-250:] if len(history) >= 250 else history[:]
+    # النافذة أصبحت 300
+    recent = history[-300:] if len(history) >= 300 else history[:]
     reds = sum(1 for n in recent if n in RED_NUMBERS)
     blacks = sum(1 for n in recent if n in BLACK_NUMBERS)
     if reds >= blacks:
@@ -97,11 +98,8 @@ def get_strong_weak_colors(history: list[int]) -> tuple[str, str]:
     return "BLACK", "RED"
 
 def analyze_love(history: list[int], target_color: str, mode: str) -> str:
-    """
-    يحلل محبة العمود أو المربع لأرقام لون معين.
-    mode: "column" أو "dozen".
-    """
-    recent = history[-250:] if len(history) >= 250 else history[:]
+    # النافذة أصبحت 300
+    recent = history[-300:] if len(history) >= 300 else history[:]
     last_num = history[-1]
     
     love_counter = Counter()
@@ -121,7 +119,7 @@ def analyze_love(history: list[int], target_color: str, mode: str) -> str:
                 love_counter[num] += 1
 
     title = "محبة العمود" if mode == "column" else "محبة المربع"
-    lines = [f"❤️ <b>{title} (من 4 إلى 10 مرات في آخر 250 لفة):</b>\n"]
+    lines = [f"❤️ <b>{title} (من 4 إلى 10 مرات في آخر 300 لفة):</b>\n"]
     has_data = False
     
     for num in sorted(love_counter.keys()):
@@ -210,7 +208,7 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يرسل 4 تقارير: (محبة العمود للأقوى، محبة المربع للأقوى، محبة العمود للأضعف، محبة المربع للأضعف).\n"
-        f"• يعرض الأرقام التي تكررت من 4 إلى 10 مرات في آخر 250 لفة.\n"
+        f"• يعرض الأرقام التي تكررت من 4 إلى 10 مرات في آخر 300 لفة.\n"
         f"• يضع علامة 🟢 على الرقم إذا كان هو آخر رقم طاح.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
