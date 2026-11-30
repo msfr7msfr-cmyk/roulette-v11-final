@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V283 (Column & Dozen Love for Strong/Weak Colors in 300 Spins)."""
+"""Roulette bot — V284 (Same Size 2x in 200 spins, Reset if >2)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V283"
+BOT_VERSION = "V284"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -46,17 +46,11 @@ def get_color_ar(c: str) -> str:
     if c == "BLACK": return "⚫ أسود"
     return "🟢 صفر"
 
-def get_column(n: int) -> int:
-    if n == 0: return 0
-    if n % 3 == 1: return 1
-    if n % 3 == 2: return 2
-    return 3
+def is_high(n: int) -> bool:
+    return 19 <= n <= 36
 
-def get_dozen(n: int) -> int:
-    if 1 <= n <= 12: return 1
-    if 13 <= n <= 24: return 2
-    if 25 <= n <= 36: return 3
-    return 0
+def is_low(n: int) -> bool:
+    return 1 <= n <= 18
 
 # ============ PARSING ============
 def parse_numbers(text: str) -> list[int]:
@@ -88,50 +82,46 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC ============
-def get_strong_weak_colors(history: list[int]) -> tuple[str, str]:
-    # النافذة أصبحت 300
-    recent = history[-300:] if len(history) >= 300 else history[:]
-    reds = sum(1 for n in recent if n in RED_NUMBERS)
-    blacks = sum(1 for n in recent if n in BLACK_NUMBERS)
-    if reds >= blacks:
-        return "RED", "BLACK"
-    return "BLACK", "RED"
+def analyze_same_size(history: list[int]) -> str:
+    """
+    يحلل آخر 200 لفة.
+    يبحث عن رقم، إذا طاح يأتي بعده رقم من نفس الحجم (كبير/صغير).
+    يعرض الأرقام التي تكرر معها هذا السيناريو مرتين فقط.
+    """
+    if len(history) < 10:
+        return "⏳ السجل صغير جداً."
 
-def analyze_love(history: list[int], target_color: str, mode: str) -> str:
-    # النافذة أصبحت 300
-    recent = history[-300:] if len(history) >= 300 else history[:]
+    # نأخذ آخر 200 لفة فقط
+    recent = history[-200:] if len(history) >= 200 else history[:]
     last_num = history[-1]
     
-    love_counter = Counter()
+    counter = Counter()
 
     for i in range(len(recent) - 1):
         num = recent[i]
         next_num = recent[i+1]
         
         if num == 0 or next_num == 0: continue
-        if get_color(num) != target_color: continue
             
-        if mode == "column":
-            if get_column(num) == get_column(next_num):
-                love_counter[num] += 1
-        elif mode == "dozen":
-            if get_dozen(num) == get_dozen(next_num):
-                love_counter[num] += 1
+        # التحقق من نفس الحجم (كبير مع كبير، أو صغير مع صغير)
+        if (is_high(num) and is_high(next_num)) or (is_low(num) and is_low(next_num)):
+            counter[num] += 1
 
-    title = "محبة العمود" if mode == "column" else "محبة المربع"
-    lines = [f"❤️ <b>{title} (من 4 إلى 10 مرات في آخر 300 لفة):</b>\n"]
+    lines = ["🎯 <b>الأرقام التي يتبعها رقم من نفس الحجم (كبير/صغير) مرتين فقط في آخر 200 لفة:</b>\n"]
     has_data = False
-    
-    for num in sorted(love_counter.keys()):
-        count = love_counter[num]
-        if 4 <= count <= 10:
+
+    for num in sorted(counter.keys()):
+        count = counter[num]
+        # الشرط: مرتين فقط (إذا زادت تُمسح ولا تظهر)
+        if count == 2:
             has_data = True
+            color_ar = get_color_ar(get_color(num))
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): تكرر <b>{count}</b> مرات.")
-            
-    if not has_data: 
-        lines.append("❌ لا توجد أرقام مطابقة.")
-        
+            lines.append(f"• الرقم {num_str} ({color_ar}): تبعه رقم من نفس الحجم <b>{count}</b> مرات.")
+
+    if not has_data:
+        return "\n".join(lines) + "\n❌ لا توجد أرقام تطابق الشروط حالياً."
+
     return "\n".join(lines)
 
 # ============ DATABASE ============
@@ -207,8 +197,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يرسل 4 تقارير: (محبة العمود للأقوى، محبة المربع للأقوى، محبة العمود للأضعف، محبة المربع للأضعف).\n"
-        f"• يعرض الأرقام التي تكررت من 4 إلى 10 مرات في آخر 300 لفة.\n"
+        f"• يبحث في آخر 200 لفة.\n"
+        f"• يعرض الأرقام التي يتبعها رقم من نفس الحجم (كبير/صغير) مرتين فقط.\n"
         f"• يضع علامة 🟢 على الرقم إذا كان هو آخر رقم طاح.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
@@ -250,21 +240,8 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    strong_color, weak_color = get_strong_weak_colors(history)
-    strong_ar = get_color_ar(strong_color)
-    weak_ar = get_color_ar(weak_color)
-
-    # 1. الأقوى (العمود)
-    send(chat_id, f"{header}🔥 <b>اللون الأقوى: {strong_ar}</b>\n\n{analyze_love(history, strong_color, 'column')}")
-
-    # 2. الأقوى (المربع)
-    send(chat_id, f"🔥 <b>اللون الأقوى: {strong_ar}</b>\n\n{analyze_love(history, strong_color, 'dozen')}")
-
-    # 3. الأضعف (العمود)
-    send(chat_id, f"🧊 <b>اللون الأضعف: {weak_ar}</b>\n\n{analyze_love(history, weak_color, 'column')}")
-
-    # 4. الأضعف (المربع)
-    send(chat_id, f"🧊 <b>اللون الأضعف: {weak_ar}</b>\n\n{analyze_love(history, weak_color, 'dozen')}")
+    report = analyze_same_size(history)
+    send(chat_id, header + report)
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
