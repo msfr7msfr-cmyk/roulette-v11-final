@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V285 (Same Size 2 or 3 times in 200 spins)."""
+"""Roulette bot — V286 (Same Size 3 or 4 times in 250 spins)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V285"
+BOT_VERSION = "V286"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -84,15 +84,15 @@ def parse_numbers(text: str) -> list[int]:
 # ============ CORE LOGIC ============
 def analyze_same_size(history: list[int]) -> str:
     """
-    يحلل آخر 200 لفة.
+    يحلل آخر 250 لفة.
     يبحث عن رقم، إذا طاح يأتي بعده رقم من نفس الحجم (كبير/صغير).
-    يعرض الأرقام التي تكرر معها هذا السيناريو مرتين أو 3 مرات.
+    يعرض الأرقام التي تكرر معها هذا السيناريو 3 أو 4 مرات.
     """
     if len(history) < 10:
         return "⏳ السجل صغير جداً."
 
-    # نأخذ آخر 200 لفة فقط
-    recent = history[-200:] if len(history) >= 200 else history[:]
+    # نأخذ آخر 250 لفة فقط
+    recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
     counter = Counter()
@@ -107,13 +107,13 @@ def analyze_same_size(history: list[int]) -> str:
         if (is_high(num) and is_high(next_num)) or (is_low(num) and is_low(next_num)):
             counter[num] += 1
 
-    lines = ["🎯 <b>الأرقام التي يتبعها رقم من نفس الحجم (كبير/صغير) من 2 إلى 3 مرات في آخر 200 لفة:</b>\n"]
+    lines = ["🎯 <b>الأرقام التي يتبعها رقم من نفس الحجم (كبير/صغير) من 3 إلى 4 مرات في آخر 250 لفة:</b>\n"]
     has_data = False
 
     for num in sorted(counter.keys()):
         count = counter[num]
-        # الشرط: مرتين أو 3 مرات فقط (إذا زادت تُمسح ولا تظهر)
-        if 2 <= count <= 3:
+        # الشرط: 3 أو 4 مرات فقط (إذا زادت تُمسح ولا تظهر)
+        if 3 <= count <= 4:
             has_data = True
             color_ar = get_color_ar(get_color(num))
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
@@ -197,8 +197,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يبحث في آخر 200 لفة.\n"
-        f"• يعرض الأرقام التي يتبعها رقم من نفس الحجم (كبير/صغير) من 2 إلى 3 مرات.\n"
+        f"• يبحث في آخر 250 لفة.\n"
+        f"• يعرض الأرقام التي يتبعها رقم من نفس الحجم (كبير/صغير) من 3 إلى 4 مرات.\n"
         f"• يضع علامة 🟢 على الرقم إذا كان هو آخر رقم طاح.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
