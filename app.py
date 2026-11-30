@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V284 (Same Size 2x in 200 spins, Reset if >2)."""
+"""Roulette bot — V285 (Same Size 2 or 3 times in 200 spins)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V284"
+BOT_VERSION = "V285"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -86,7 +86,7 @@ def analyze_same_size(history: list[int]) -> str:
     """
     يحلل آخر 200 لفة.
     يبحث عن رقم، إذا طاح يأتي بعده رقم من نفس الحجم (كبير/صغير).
-    يعرض الأرقام التي تكرر معها هذا السيناريو مرتين فقط.
+    يعرض الأرقام التي تكرر معها هذا السيناريو مرتين أو 3 مرات.
     """
     if len(history) < 10:
         return "⏳ السجل صغير جداً."
@@ -107,13 +107,13 @@ def analyze_same_size(history: list[int]) -> str:
         if (is_high(num) and is_high(next_num)) or (is_low(num) and is_low(next_num)):
             counter[num] += 1
 
-    lines = ["🎯 <b>الأرقام التي يتبعها رقم من نفس الحجم (كبير/صغير) مرتين فقط في آخر 200 لفة:</b>\n"]
+    lines = ["🎯 <b>الأرقام التي يتبعها رقم من نفس الحجم (كبير/صغير) من 2 إلى 3 مرات في آخر 200 لفة:</b>\n"]
     has_data = False
 
     for num in sorted(counter.keys()):
         count = counter[num]
-        # الشرط: مرتين فقط (إذا زادت تُمسح ولا تظهر)
-        if count == 2:
+        # الشرط: مرتين أو 3 مرات فقط (إذا زادت تُمسح ولا تظهر)
+        if 2 <= count <= 3:
             has_data = True
             color_ar = get_color_ar(get_color(num))
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
@@ -198,7 +198,7 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يبحث في آخر 200 لفة.\n"
-        f"• يعرض الأرقام التي يتبعها رقم من نفس الحجم (كبير/صغير) مرتين فقط.\n"
+        f"• يعرض الأرقام التي يتبعها رقم من نفس الحجم (كبير/صغير) من 2 إلى 3 مرات.\n"
         f"• يضع علامة 🟢 على الرقم إذا كان هو آخر رقم طاح.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
