@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V287 (Same Size 4 to 7 times in 250 spins)."""
+"""Roulette bot — V288 (Strongest Column & Dozen in 100 Spins)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V287"
+BOT_VERSION = "V288"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -30,15 +30,13 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 log = logging.getLogger("roulette_bot")
 HTTP = requests.Session()
 
-# ============ WHEEL & COLORS ============
+# ============ WHEEL & CATEGORIES ============
 WHEEL_SIZE = 37
 WHEEL_INDEX = {n: i for i, n in enumerate(range(37))}
-RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
-BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33, 35}
 
 def get_color(n: int):
-    if n in RED_NUMBERS: return "RED"
-    if n in BLACK_NUMBERS: return "BLACK"
+    if n in {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}: return "RED"
+    if n in {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33, 35}: return "BLACK"
     return "ZERO"
 
 def get_color_ar(c: str) -> str:
@@ -46,11 +44,29 @@ def get_color_ar(c: str) -> str:
     if c == "BLACK": return "⚫ أسود"
     return "🟢 صفر"
 
-def is_high(n: int) -> bool:
-    return 19 <= n <= 36
+def get_column(n: int) -> int:
+    if n == 0: return 0
+    if n % 3 == 1: return 1
+    if n % 3 == 2: return 2
+    return 3
 
-def is_low(n: int) -> bool:
-    return 1 <= n <= 18
+def get_column_name(c: int) -> str:
+    if c == 1: return "الأول (1, 4, 7...)"
+    if c == 2: return "الثاني (2, 5, 8...)"
+    if c == 3: return "الثالث (3, 6, 9...)"
+    return ""
+
+def get_dozen(n: int) -> int:
+    if 1 <= n <= 12: return 1
+    if 13 <= n <= 24: return 2
+    if 25 <= n <= 36: return 3
+    return 0
+
+def get_dozen_name(d: int) -> str:
+    if d == 1: return "الأول (1-12)"
+    if d == 2: return "الثاني (13-24)"
+    if d == 3: return "الثالث (25-36)"
+    return ""
 
 # ============ PARSING ============
 def parse_numbers(text: str) -> list[int]:
@@ -82,45 +98,39 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC ============
-def analyze_same_size(history: list[int]) -> str:
+def analyze_strongest(history: list[int]) -> str:
     """
-    يحلل آخر 250 لفة.
-    يبحث عن رقم، إذا طاح يأتي بعده رقم من نفس الحجم (كبير/صغير).
-    يعرض الأرقام التي تكرر معها هذا السيناريو من 4 إلى 7 مرات.
+    يحلل آخر 100 لفة، ويعرض العمود الأقوى والمربع الأقوى.
     """
     if len(history) < 10:
         return "⏳ السجل صغير جداً."
 
-    # نأخذ آخر 250 لفة فقط
-    recent = history[-250:] if len(history) >= 250 else history[:]
-    last_num = history[-1]
+    # نأخذ آخر 100 لفة فقط
+    recent = history[-100:] if len(history) >= 100 else history[:]
     
-    counter = Counter()
+    col_counter = Counter()
+    doz_counter = Counter()
 
-    for i in range(len(recent) - 1):
-        num = recent[i]
-        next_num = recent[i+1]
-        
-        if num == 0 or next_num == 0: continue
-            
-        # التحقق من نفس الحجم (كبير مع كبير، أو صغير مع صغير)
-        if (is_high(num) and is_high(next_num)) or (is_low(num) and is_low(next_num)):
-            counter[num] += 1
+    for num in recent:
+        if num == 0: continue
+        c = get_column(num)
+        d = get_dozen(num)
+        if c > 0: col_counter[c] += 1
+        if d > 0: doz_counter[d] += 1
 
-    lines = ["🎯 <b>الأرقام التي يتبعها رقم من نفس الحجم (كبير/صغير) من 4 إلى 7 مرات في آخر 250 لفة:</b>\n"]
-    has_data = False
+    lines = ["🔥 <b>تحليل القوة (آخر 100 لفة):</b>\n"]
+    
+    if col_counter:
+        top_col, col_count = col_counter.most_common(1)[0]
+        lines.append(f"📊 <b>أقوى عمود:</b> العمود {get_column_name(top_col)} (طاح فيه {col_count} مرة).")
+    else:
+        lines.append("📊 لا توجد بيانات كافية للأعمدة.")
 
-    for num in sorted(counter.keys()):
-        count = counter[num]
-        # الشرط: من 4 إلى 7 مرات فقط (إذا زادت تُمسح ولا تظهر)
-        if 4 <= count <= 7:
-            has_data = True
-            color_ar = get_color_ar(get_color(num))
-            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str} ({color_ar}): تبعه رقم من نفس الحجم <b>{count}</b> مرات.")
-
-    if not has_data:
-        return "\n".join(lines) + "\n❌ لا توجد أرقام تطابق الشروط حالياً."
+    if doz_counter:
+        top_doz, doz_count = doz_counter.most_common(1)[0]
+        lines.append(f"📊 <b>أقوى مربع:</b> المربع {get_dozen_name(top_doz)} (طاح فيه {doz_count} مرة).")
+    else:
+        lines.append("📊 لا توجد بيانات كافية للمربعات.")
 
     return "\n".join(lines)
 
@@ -197,8 +207,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يبحث في آخر 250 لفة.\n"
-        f"• يعرض الأرقام التي يتبعها رقم من نفس الحجم (كبير/صغير) من 4 إلى 7 مرات.\n"
+        f"• يحلل آخر 100 لفة.\n"
+        f"• يعرض العمود الأقوى والمربع الأقوى فقط.\n"
         f"• يضع علامة 🟢 على الرقم إذا كان هو آخر رقم طاح.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
@@ -240,7 +250,7 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    report = analyze_same_size(history)
+    report = analyze_strongest(history)
     send(chat_id, header + report)
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
