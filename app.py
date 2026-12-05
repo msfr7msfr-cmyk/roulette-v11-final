@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V302 (Absence Alert for Column/Dozen: 5 Spins)."""
+"""Roulette bot — V303 (90 Spins Window + Betting Suggestions)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V302"
+BOT_VERSION = "V303"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -101,11 +101,12 @@ def parse_numbers(text: str) -> list[int]:
 
 # ============ CORE LOGIC ============
 def get_strongest(history: list[int]) -> tuple[int, int]:
-    recent_120 = history[-120:] if len(history) >= 120 else history[:]
+    # النافذة أصبحت 90 لفة
+    recent_90 = history[-90:] if len(history) >= 90 else history[:]
     col_counter = Counter()
     doz_counter = Counter()
 
-    for num in recent_120:
+    for num in recent_90:
         if num == 0: continue
         c = get_column(num)
         d = get_dozen(num)
@@ -131,11 +132,11 @@ def analyze_strongest(history: list[int]) -> str:
         if get_dozen(n) == top_doz: break
         doz_absence += 1
 
-    # الشرط الجديد: 5 مرات
-    col_alert = " 🟢 (غائب 5+ لفات)" if col_absence >= 5 else ""
-    doz_alert = " 🟢 (غائب 5+ لفات)" if doz_absence >= 5 else ""
+    # التعديل: إضافة "العب 10"
+    col_alert = " 🟢 العب 10" if col_absence >= 5 else ""
+    doz_alert = " 🟢 العب 10" if doz_absence >= 5 else ""
 
-    lines = ["🔥 <b>تحليل القوة (آخر 120 لفة):</b>"]
+    lines = ["🔥 <b>تحليل القوة (آخر 90 لفة):</b>"]
     lines.append(f"📊 <b>أقوى عمود:</b> {get_column_name(top_col)}{col_alert}")
     lines.append(f"📊 <b>أقوى مربع:</b> {get_dozen_name(top_doz)}{doz_alert}")
     return "\n".join(lines)
@@ -152,7 +153,6 @@ def analyze_absence_alert(history: list[int]) -> str:
             break
         streak += 1
 
-    # الشرط الجديد: 5 مرات
     if streak >= 5:
         return f"🟢 <b>تنبيه:</b> لم يذهب العمود أو المربع {streak} مرات!"
     else:
@@ -194,7 +194,8 @@ def analyze_interrupted_streak(history: list[int]) -> str:
             has_data = True
             color_ar = get_color_ar(state["target_color"])
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str}: تبعه {color_ar} <b>{count}</b> مرات (بدون انكسار).")
+            # التعديل: إضافة "العب 30"
+            lines.append(f"• الرقم {num_str}: تبعه {color_ar} <b>{count}</b> مرات (بدون انكسار). <b>العب 30!</b>")
 
     if not has_data:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
@@ -275,7 +276,9 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يرسل تقريرين: (القوة، والسلاسل المتقطعة).\n"
-        f"• يضع 🟢 إذا غاب العمود أو المربع 5 مرات.\n\n"
+        f"• يبحث في آخر 90 لفة للعمود والمربع.\n"
+        f"• يضع 🟢 العب 10 للعمود والمربع إذا غابوا 5 مرات.\n"
+        f"• يكتب العب 30 للون إذا تحققت الشروط.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
