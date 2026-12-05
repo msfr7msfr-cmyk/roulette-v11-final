@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V300 (Absence Alert for Column/Dozen: 4 Spins)."""
+"""Roulette bot — V301 (Added Green Marker to Strongest Report)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V300"
+BOT_VERSION = "V301"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -121,18 +121,49 @@ def analyze_strongest(history: list[int]) -> str:
     if top_col == 0 or top_doz == 0:
         return "❌ لا توجد بيانات كافية."
 
+    # حساب التتابع للعمود
+    col_streak = 0
+    for n in reversed(history):
+        if n == 0: continue
+        if get_column(n) == top_col: col_streak += 1
+        else: break
+
+    # حساب التتابع للمربع
+    doz_streak = 0
+    for n in reversed(history):
+        if n == 0: continue
+        if get_dozen(n) == top_doz: doz_streak += 1
+        else: break
+
+    # إضافة العلامة الخضراء إذا كان غائباً 4 لفات أو أكثر
+    col_alert = " 🟢 (غائب 4+ لفات)" if col_streak == 0 else ""
+    doz_alert = " 🟢 (غائب 4+ لفات)" if doz_streak == 0 else ""
+    
+    # نتحقق كم لفة مضت بدون ظهورهم
+    col_absence = 0
+    for n in reversed(history):
+        if get_column(n) == top_col: break
+        col_absence += 1
+        
+    doz_absence = 0
+    for n in reversed(history):
+        if get_dozen(n) == top_doz: break
+        doz_absence += 1
+
+    col_alert = " 🟢 (غائب 4+ لفات)" if col_absence >= 4 else ""
+    doz_alert = " 🟢 (غائب 4+ لفات)" if doz_absence >= 4 else ""
+
     lines = ["🔥 <b>تحليل القوة (آخر 120 لفة):</b>"]
-    lines.append(f"📊 <b>أقوى عمود:</b> {get_column_name(top_col)}")
-    lines.append(f"📊 <b>أقوى مربع:</b> {get_dozen_name(top_doz)}")
+    lines.append(f"📊 <b>أقوى عمود:</b> {get_column_name(top_col)}{col_alert}")
+    lines.append(f"📊 <b>أقوى مربع:</b> {get_dozen_name(top_doz)}{doz_alert}")
     return "\n".join(lines)
 
 def analyze_absence_alert(history: list[int]) -> str:
-    """التنبيه: يظهر إذا غاب الاثنين (العمود والمربع) 4 لفات ورا بعض."""
+    """التنبيه المنفصل: يظهر إذا غاب الاثنين 4 لفات ورا بعض."""
     top_col, top_doz = get_strongest(history)
     if top_col == 0 or top_doz == 0:
         return ""
 
-    # حساب التتابع
     streak = 0
     for n in reversed(history):
         if n == 0: continue
@@ -140,7 +171,6 @@ def analyze_absence_alert(history: list[int]) -> str:
             break
         streak += 1
 
-    # الشرط الجديد: 4 لفات
     if streak >= 4:
         return f"🟢 <b>تنبيه:</b> لم يذهب العمود أو المربع {streak} مرات!"
     else:
@@ -263,7 +293,7 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يرسل تقريرين: (القوة، والسلاسل المتقطعة).\n"
-        f"• يضع 🟢 إذا غاب العمود والمربع 4 مرات معاً.\n\n"
+        f"• يضع 🟢 إذا غاب العمود أو المربع 4 مرات.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -304,10 +334,10 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    # 1. تقرير القوة
+    # 1. تقرير القوة (مع العلامة الخضراء)
     send(chat_id, header + analyze_strongest(history))
 
-    # 2. تقرير التنبيه (الغياب المشترك 4 مرات)
+    # 2. تقرير التنبيه (تحت)
     alert_report = analyze_absence_alert(history)
     if alert_report:
         send(chat_id, alert_report)
