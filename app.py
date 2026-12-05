@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V293 (Strong Column/Dozen + 5-Spin Absence Alert)."""
+"""Roulette bot — V298 (Green Alert when Column/Dozen Do NOT Tie at 3)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V293"
+BOT_VERSION = "V298"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -100,49 +100,64 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC ============
-def analyze_strongest(history: list[int]) -> str:
-    """القسم 1: العمود الأقوى والمربع الأقوى مع تنبيه الغياب 5 لفات."""
-    recent_100 = history[-100:] if len(history) >= 100 else history[:]
+def get_strongest(history: list[int]) -> tuple[int, int]:
+    recent_120 = history[-120:] if len(history) >= 120 else history[:]
     col_counter = Counter()
     doz_counter = Counter()
 
-    for num in recent_100:
+    for num in recent_120:
         if num == 0: continue
         c = get_column(num)
         d = get_dozen(num)
         if c > 0: col_counter[c] += 1
         if d > 0: doz_counter[d] += 1
 
-    lines = ["🔥 <b>تحليل القوة (آخر 100 لفة):</b>"]
-    
-    # 1. العمود الأقوى
-    if col_counter:
-        top_col, col_count = col_counter.most_common(1)[0]
-        spins_since_col = 0
-        for n in reversed(history):
-            if get_column(n) == top_col:
-                break
-            spins_since_col += 1
-            
-        alert = " 🟢 (غاب 5+ لفات)" if spins_since_col >= 5 else ""
-        lines.append(f"📊 <b>أقوى عمود:</b> العمود {get_column_name(top_col)} (طاح {col_count} مرة){alert}")
-    
-    # 2. المربع الأقوى
-    if doz_counter:
-        top_doz, doz_count = doz_counter.most_common(1)[0]
-        spins_since_doz = 0
-        for n in reversed(history):
-            if get_dozen(n) == top_doz:
-                break
-            spins_since_doz += 1
-            
-        alert = " 🟢 (غاب 5+ لفات)" if spins_since_doz >= 5 else ""
-        lines.append(f"📊 <b>أقوى مربع:</b> المربع {get_dozen_name(top_doz)} (طاح {doz_count} مرة){alert}")
+    top_col = col_counter.most_common(1)[0][0] if col_counter else 0
+    top_doz = doz_counter.most_common(1)[0][0] if doz_counter else 0
+    return top_col, top_doz
 
+def analyze_strongest(history: list[int]) -> str:
+    """تحليل القوة الأساسي."""
+    top_col, top_doz = get_strongest(history)
+    if top_col == 0 or top_doz == 0:
+        return "❌ لا توجد بيانات كافية."
+
+    lines = ["🔥 <b>تحليل القوة (آخر 120 لفة):</b>"]
+    lines.append(f"📊 <b>أقوى عمود:</b> {get_column_name(top_col)}")
+    lines.append(f"📊 <b>أقوى مربع:</b> {get_dozen_name(top_doz)}")
     return "\n".join(lines)
 
+def analyze_tie_alert(history: list[int]) -> str:
+    """التنبيه الجديد: يظهر فقط إذا لم يتعادلوا عند 3."""
+    top_col, top_doz = get_strongest(history)
+    if top_col == 0 or top_doz == 0:
+        return ""
+
+    # حساب التتابع لكل واحد
+    col_streak = 0
+    for n in reversed(history):
+        if n == 0: continue
+        if get_column(n) == top_col:
+            col_streak += 1
+        else:
+            break
+
+    doz_streak = 0
+    for n in reversed(history):
+        if n == 0: continue
+        if get_dozen(n) == top_doz:
+            doz_streak += 1
+        else:
+            break
+
+    # الشرط الجديد: التنبيه يظهر فقط إذا لم يتعادلوا عند 3
+    if col_streak == 3 and doz_streak == 3:
+        return "" # تعادل، لا تنبيه
+    else:
+        return f"🟢 <b>تنبيه:</b> لم يتعادل العمود والمربع عند 3 مرات! (العمود: {col_streak} | المربع: {doz_streak})"
+
 def analyze_interrupted_streak(history: list[int]) -> str:
-    """القسم 2: من 3 إلى 5 مرات نفس اللون (مع المسح إذا جاء اللون المعاكس)."""
+    """السلاسل المتقطعة."""
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
@@ -167,14 +182,14 @@ def analyze_interrupted_streak(history: list[int]) -> str:
                 state["streak"] = 0
                 state["target_color"] = None
 
-    lines = ["🎯 <b>السلاسل المتقطعة (3 إلى 5 مرات من نفس اللون):</b>"]
+    lines = ["🎯 <b>السلاسل المتقطعة (3 إلى 7 مرات):</b>"]
     has_data = False
 
     for num in sorted(tracker.keys()):
         state = tracker[num]
         count = state["streak"]
         
-        if 3 <= count <= 5:
+        if 3 <= count <= 7:
             has_data = True
             color_ar = get_color_ar(state["target_color"])
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
@@ -258,9 +273,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يرسل تقريرين: (القوة مع التنبيه، والسلاسل المتقطعة).\n"
-        f"• يضع 🟢 إذا غاب العمود أو المربع 5 لفات.\n"
-        f"• يعرض الأرقام التي تكررت من 3 إلى 5 مرات.\n\n"
+        f"• يرسل تقريرين: (القوة، والسلاسل المتقطعة).\n"
+        f"• يضع 🟢 إذا لم يتعادل العمود والمربع عند 3 مرات.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -301,10 +315,15 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    # التقرير الأول (القوة + التنبيه)
+    # 1. تقرير القوة
     send(chat_id, header + analyze_strongest(history))
 
-    # التقرير الثاني (السلاسل المتقطعة)
+    # 2. تقرير التنبيه الجديد
+    alert_report = analyze_tie_alert(history)
+    if alert_report:
+        send(chat_id, alert_report)
+
+    # 3. تقرير السلاسل المتقطعة
     send(chat_id, analyze_interrupted_streak(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
