@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V299 (Alert: 3-Spin Absence of Both Column AND Dozen)."""
+"""Roulette bot — V300 (Absence Alert for Column/Dozen: 4 Spins)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V299"
+BOT_VERSION = "V300"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -127,22 +127,21 @@ def analyze_strongest(history: list[int]) -> str:
     return "\n".join(lines)
 
 def analyze_absence_alert(history: list[int]) -> str:
-    """التنبيه: يظهر إذا غاب الاثنين (العمود والمربع) 3 لفات ورا بعض."""
+    """التنبيه: يظهر إذا غاب الاثنين (العمود والمربع) 4 لفات ورا بعض."""
     top_col, top_doz = get_strongest(history)
     if top_col == 0 or top_doz == 0:
         return ""
 
-    # حساب التتابع (كم لفة مرت بدون ما يطيح من العمود أو المربع معاً)
+    # حساب التتابع
     streak = 0
     for n in reversed(history):
         if n == 0: continue
-        # إذا طاح رقم من العمود الأقوى أو المربع الأقوى، نوقف العد
         if get_column(n) == top_col or get_dozen(n) == top_doz:
             break
         streak += 1
 
-    # إذا وصل 3 لفات أو أكثر
-    if streak >= 3:
+    # الشرط الجديد: 4 لفات
+    if streak >= 4:
         return f"🟢 <b>تنبيه:</b> لم يذهب العمود أو المربع {streak} مرات!"
     else:
         return ""
@@ -264,7 +263,7 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يرسل تقريرين: (القوة، والسلاسل المتقطعة).\n"
-        f"• يضع 🟢 إذا غاب العمود والمربع 3 مرات معاً.\n\n"
+        f"• يضع 🟢 إذا غاب العمود والمربع 4 مرات معاً.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -308,7 +307,7 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     # 1. تقرير القوة
     send(chat_id, header + analyze_strongest(history))
 
-    # 2. تقرير التنبيه (الغياب المشترك)
+    # 2. تقرير التنبيه (الغياب المشترك 4 مرات)
     alert_report = analyze_absence_alert(history)
     if alert_report:
         send(chat_id, alert_report)
