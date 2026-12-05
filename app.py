@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V290 (Strong Column/Dozen + 3-Spin Absence Alert)."""
+"""Roulette bot — V291 (Strong Column/Dozen + 4-Spin Absence Alert)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V290"
+BOT_VERSION = "V291"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -101,7 +101,7 @@ def parse_numbers(text: str) -> list[int]:
 
 # ============ CORE LOGIC ============
 def analyze_strongest(history: list[int]) -> str:
-    """القسم 1: العمود الأقوى والمربع الأقوى مع تنبيه الغياب 3 لفات."""
+    """القسم 1: العمود الأقوى والمربع الأقوى مع تنبيه الغياب 4 لفات."""
     recent_100 = history[-100:] if len(history) >= 100 else history[:]
     col_counter = Counter()
     doz_counter = Counter()
@@ -125,7 +125,7 @@ def analyze_strongest(history: list[int]) -> str:
                 break
             spins_since_col += 1
             
-        alert = " 🟢 (غاب 3+ لفات)" if spins_since_col >= 3 else ""
+        alert = " 🟢 (غاب 4+ لفات)" if spins_since_col >= 4 else ""
         lines.append(f"📊 <b>أقوى عمود:</b> العمود {get_column_name(top_col)} (طاح {col_count} مرة){alert}")
     
     # 2. المربع الأقوى
@@ -138,7 +138,7 @@ def analyze_strongest(history: list[int]) -> str:
                 break
             spins_since_doz += 1
             
-        alert = " 🟢 (غاب 3+ لفات)" if spins_since_doz >= 3 else ""
+        alert = " 🟢 (غاب 4+ لفات)" if spins_since_doz >= 4 else ""
         lines.append(f"📊 <b>أقوى مربع:</b> المربع {get_dozen_name(top_doz)} (طاح {doz_count} مرة){alert}")
 
     return "\n".join(lines)
@@ -261,7 +261,7 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يرسل تقريرين: (القوة مع التنبيه، والسلاسل المتقطعة).\n"
-        f"• يضع 🟢 إذا غاب العمود أو المربع 3 لفات.\n"
+        f"• يضع 🟢 إذا غاب العمود أو المربع 4 لفات.\n"
         f"• يعرض الأرقام التي تكررت من 3 إلى 4 مرات.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
