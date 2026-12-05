@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V291 (Strong Column/Dozen + 4-Spin Absence Alert)."""
+"""Roulette bot — V292 (Interrupted Color Streak 3 to 5)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V291"
+BOT_VERSION = "V292"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -118,7 +118,6 @@ def analyze_strongest(history: list[int]) -> str:
     # 1. العمود الأقوى
     if col_counter:
         top_col, col_count = col_counter.most_common(1)[0]
-        # حساب كم لفة مرت بدون ما يطيح من هذا العمود
         spins_since_col = 0
         for n in reversed(history):
             if get_column(n) == top_col:
@@ -131,7 +130,6 @@ def analyze_strongest(history: list[int]) -> str:
     # 2. المربع الأقوى
     if doz_counter:
         top_doz, doz_count = doz_counter.most_common(1)[0]
-        # حساب كم لفة مرت بدون ما يطيح من هذا المربع
         spins_since_doz = 0
         for n in reversed(history):
             if get_dozen(n) == top_doz:
@@ -144,7 +142,7 @@ def analyze_strongest(history: list[int]) -> str:
     return "\n".join(lines)
 
 def analyze_interrupted_streak(history: list[int]) -> str:
-    """القسم 2: 3 أو 4 مرات نفس اللون (مع المسح إذا جاء اللون المعاكس)."""
+    """القسم 2: من 3 إلى 5 مرات نفس اللون (مع المسح إذا جاء اللون المعاكس)."""
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
@@ -169,14 +167,15 @@ def analyze_interrupted_streak(history: list[int]) -> str:
                 state["streak"] = 0
                 state["target_color"] = None
 
-    lines = ["🎯 <b>السلاسل المتقطعة (3 إلى 4 مرات من نفس اللون):</b>"]
+    lines = ["🎯 <b>السلاسل المتقطعة (3 إلى 5 مرات من نفس اللون):</b>"]
     has_data = False
 
     for num in sorted(tracker.keys()):
         state = tracker[num]
         count = state["streak"]
         
-        if 3 <= count <= 4:
+        # الشرط الجديد: من 3 إلى 5
+        if 3 <= count <= 5:
             has_data = True
             color_ar = get_color_ar(state["target_color"])
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
@@ -262,7 +261,7 @@ def help_text() -> str:
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يرسل تقريرين: (القوة مع التنبيه، والسلاسل المتقطعة).\n"
         f"• يضع 🟢 إذا غاب العمود أو المربع 4 لفات.\n"
-        f"• يعرض الأرقام التي تكررت من 3 إلى 4 مرات.\n\n"
+        f"• يعرض الأرقام التي تكررت من 3 إلى 5 مرات.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
