@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V298 (Green Alert when Column/Dozen Do NOT Tie at 3)."""
+"""Roulette bot — V299 (Alert: 3-Spin Absence of Both Column AND Dozen)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V298"
+BOT_VERSION = "V299"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -117,7 +117,6 @@ def get_strongest(history: list[int]) -> tuple[int, int]:
     return top_col, top_doz
 
 def analyze_strongest(history: list[int]) -> str:
-    """تحليل القوة الأساسي."""
     top_col, top_doz = get_strongest(history)
     if top_col == 0 or top_doz == 0:
         return "❌ لا توجد بيانات كافية."
@@ -127,37 +126,28 @@ def analyze_strongest(history: list[int]) -> str:
     lines.append(f"📊 <b>أقوى مربع:</b> {get_dozen_name(top_doz)}")
     return "\n".join(lines)
 
-def analyze_tie_alert(history: list[int]) -> str:
-    """التنبيه الجديد: يظهر فقط إذا لم يتعادلوا عند 3."""
+def analyze_absence_alert(history: list[int]) -> str:
+    """التنبيه: يظهر إذا غاب الاثنين (العمود والمربع) 3 لفات ورا بعض."""
     top_col, top_doz = get_strongest(history)
     if top_col == 0 or top_doz == 0:
         return ""
 
-    # حساب التتابع لكل واحد
-    col_streak = 0
+    # حساب التتابع (كم لفة مرت بدون ما يطيح من العمود أو المربع معاً)
+    streak = 0
     for n in reversed(history):
         if n == 0: continue
-        if get_column(n) == top_col:
-            col_streak += 1
-        else:
+        # إذا طاح رقم من العمود الأقوى أو المربع الأقوى، نوقف العد
+        if get_column(n) == top_col or get_dozen(n) == top_doz:
             break
+        streak += 1
 
-    doz_streak = 0
-    for n in reversed(history):
-        if n == 0: continue
-        if get_dozen(n) == top_doz:
-            doz_streak += 1
-        else:
-            break
-
-    # الشرط الجديد: التنبيه يظهر فقط إذا لم يتعادلوا عند 3
-    if col_streak == 3 and doz_streak == 3:
-        return "" # تعادل، لا تنبيه
+    # إذا وصل 3 لفات أو أكثر
+    if streak >= 3:
+        return f"🟢 <b>تنبيه:</b> لم يذهب العمود أو المربع {streak} مرات!"
     else:
-        return f"🟢 <b>تنبيه:</b> لم يتعادل العمود والمربع عند 3 مرات! (العمود: {col_streak} | المربع: {doz_streak})"
+        return ""
 
 def analyze_interrupted_streak(history: list[int]) -> str:
-    """السلاسل المتقطعة."""
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
@@ -274,7 +264,7 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يرسل تقريرين: (القوة، والسلاسل المتقطعة).\n"
-        f"• يضع 🟢 إذا لم يتعادل العمود والمربع عند 3 مرات.\n\n"
+        f"• يضع 🟢 إذا غاب العمود والمربع 3 مرات معاً.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -318,8 +308,8 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     # 1. تقرير القوة
     send(chat_id, header + analyze_strongest(history))
 
-    # 2. تقرير التنبيه الجديد
-    alert_report = analyze_tie_alert(history)
+    # 2. تقرير التنبيه (الغياب المشترك)
+    alert_report = analyze_absence_alert(history)
     if alert_report:
         send(chat_id, alert_report)
 
