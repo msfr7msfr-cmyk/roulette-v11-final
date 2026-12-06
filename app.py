@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V309 (Fixed WHEEL NameError + Neighbors Escape)."""
+"""Roulette bot — V310 (Wheel Neighbors Escape: 7-10)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V309"
+BOT_VERSION = "V310"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -31,7 +31,7 @@ log = logging.getLogger("roulette_bot")
 HTTP = requests.Session()
 
 # ============ WHEEL & CATEGORIES ============
-WHEEL = list(range(37)) # ✅ تم إضافة هذا السطر لحل المشكلة
+WHEEL = list(range(37)) # ✅ تم إصلاح الخطأ
 WHEEL_SIZE = 37
 WHEEL_INDEX = {n: i for i, n in enumerate(WHEEL)}
 RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
@@ -229,7 +229,7 @@ def analyze_interrupted_streak(history: list[int], mode: str) -> str:
     return "\n".join(lines)
 
 def analyze_wheel_neighbors_escape(history: list[int]) -> str:
-    """الفكرة: الهروب من الجيران (من 5 إلى 8 مرات)، مع المسح عند التكرار المباشر أو الجار."""
+    """الفكرة: الهروب من الجيران (من 7 إلى 10 مرات)، مع المسح عند التكرار المباشر أو الجار."""
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
@@ -248,12 +248,13 @@ def analyze_wheel_neighbors_escape(history: list[int]) -> str:
         else:
             tracker[num] += 1
 
-    lines = ["🎯 <b>الأرقام التي تهرب من جيرانها (5 إلى 8 مرات):</b>"]
+    lines = ["🎯 <b>الأرقام التي تهرب من جيرانها (7 إلى 10 مرات):</b>"]
     has_data = False
 
     for num in sorted(tracker.keys()):
         count = tracker[num]
-        if 5 <= count <= 8:
+        # الشرط الجديد: من 7 إلى 10
+        if 7 <= count <= 10:
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
             lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): لم يعد هو أو جاره <b>{count}</b> مرات.")
@@ -337,7 +338,7 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يرسل 5 تقارير: (القوة، التنبيه، اللون، الحجم، الهروب من الجيران).\n"
-        f"• الهروب من الجيران من 5 إلى 8 مرات.\n"
+        f"• الهروب من الجيران من 7 إلى 10 مرات.\n"
         f"• يمسح العداد إذا طاح الرقم أو جاره مباشرة.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
@@ -393,7 +394,7 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     # 4. سلاسل الحجم
     send(chat_id, analyze_interrupted_streak(history, 'size'))
 
-    # 5. الهروب من الجيران (الجديد - معدل)
+    # 5. الهروب من الجيران (7 إلى 10)
     send(chat_id, analyze_wheel_neighbors_escape(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
