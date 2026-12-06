@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V305 (Added Size Streak 3-7 + Alert at 10 Spins)."""
+"""Roulette bot — V306 (Interrupted Streaks 4-8 for Color & Size)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V305"
+BOT_VERSION = "V306"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -140,7 +140,6 @@ def analyze_strongest(history: list[int]) -> str:
         if get_dozen(n) == top_doz: break
         doz_absence += 1
 
-    # التعديل: 10 مرات
     col_alert = " 🟢 العب 10" if col_absence >= 10 else ""
     doz_alert = " 🟢 العب 10" if doz_absence >= 10 else ""
 
@@ -161,7 +160,6 @@ def analyze_absence_alert(history: list[int]) -> str:
             break
         streak += 1
 
-    # التعديل: 10 مرات
     if streak >= 10:
         return f"🟢 <b>تنبيه:</b> لم يذهب العمود أو المربع {streak} مرات!"
     else:
@@ -202,14 +200,15 @@ def analyze_interrupted_streak(history: list[int], mode: str) -> str:
                 state["target"] = None
 
     title = "السلاسل المتقطعة (اللون)" if mode == 'color' else "السلاسل المتقطعة (كبير/صغير)"
-    lines = [f"🎯 <b>{title} (3 إلى 7 مرات):</b>"]
+    lines = [f"🎯 <b>{title} (4 إلى 8 مرات):</b>"] # التعديل هنا: 4 إلى 8
     has_data = False
 
     for num in sorted(tracker.keys()):
         state = tracker[num]
         count = state["streak"]
         
-        if 3 <= count <= 7:
+        # التعديل هنا: من 4 إلى 8
+        if 4 <= count <= 8:
             has_data = True
             if mode == 'color':
                 target_ar = get_color_ar(state["target"])
@@ -298,8 +297,8 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يرسل 4 تقارير: (القوة، التنبيه، سلاسل اللون، سلاسل الحجم).\n"
-        f"• يضع 🟢 العب 10 إذا غاب العمود/المربع 10 مرات.\n"
-        f"• يكتب العب 30 للسلاسل من 3 إلى 7.\n\n"
+        f"• يعرض السلاسل من 4 إلى 8 مرات فقط.\n"
+        f"• يضع 🟢 العب 10 إذا غاب العمود/المربع 10 مرات.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
