@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V303 (90 Spins Window + Betting Suggestions)."""
+"""Roulette bot — V304 (Show Count + Alert at 8 Spins)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V303"
+BOT_VERSION = "V304"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -100,8 +100,8 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC ============
-def get_strongest(history: list[int]) -> tuple[int, int]:
-    # النافذة أصبحت 90 لفة
+def get_strongest(history: list[int]) -> tuple[int, int, int, int]:
+    """يرجع (top_col, col_count, top_doz, doz_count)"""
     recent_90 = history[-90:] if len(history) >= 90 else history[:]
     col_counter = Counter()
     doz_counter = Counter()
@@ -113,15 +113,19 @@ def get_strongest(history: list[int]) -> tuple[int, int]:
         if c > 0: col_counter[c] += 1
         if d > 0: doz_counter[d] += 1
 
-    top_col = col_counter.most_common(1)[0][0] if col_counter else 0
-    top_doz = doz_counter.most_common(1)[0][0] if doz_counter else 0
-    return top_col, top_doz
+    if not col_counter or not doz_counter:
+        return 0, 0, 0, 0
+
+    top_col, col_count = col_counter.most_common(1)[0]
+    top_doz, doz_count = doz_counter.most_common(1)[0]
+    return top_col, col_count, top_doz, doz_count
 
 def analyze_strongest(history: list[int]) -> str:
-    top_col, top_doz = get_strongest(history)
+    top_col, col_count, top_doz, doz_count = get_strongest(history)
     if top_col == 0 or top_doz == 0:
         return "❌ لا توجد بيانات كافية."
 
+    # حساب الغياب
     col_absence = 0
     for n in reversed(history):
         if get_column(n) == top_col: break
@@ -132,17 +136,17 @@ def analyze_strongest(history: list[int]) -> str:
         if get_dozen(n) == top_doz: break
         doz_absence += 1
 
-    # التعديل: إضافة "العب 10"
-    col_alert = " 🟢 العب 10" if col_absence >= 5 else ""
-    doz_alert = " 🟢 العب 10" if doz_absence >= 5 else ""
+    # الشرط الجديد: 8 مرات
+    col_alert = " 🟢 العب 10" if col_absence >= 8 else ""
+    doz_alert = " 🟢 العب 10" if doz_absence >= 8 else ""
 
     lines = ["🔥 <b>تحليل القوة (آخر 90 لفة):</b>"]
-    lines.append(f"📊 <b>أقوى عمود:</b> {get_column_name(top_col)}{col_alert}")
-    lines.append(f"📊 <b>أقوى مربع:</b> {get_dozen_name(top_doz)}{doz_alert}")
+    lines.append(f"📊 <b>أقوى عمود:</b> {get_column_name(top_col)} (طاح {col_count} مرة){col_alert}")
+    lines.append(f"📊 <b>أقوى مربع:</b> {get_dozen_name(top_doz)} (طاح {doz_count} مرة){doz_alert}")
     return "\n".join(lines)
 
 def analyze_absence_alert(history: list[int]) -> str:
-    top_col, top_doz = get_strongest(history)
+    top_col, _, top_doz, _ = get_strongest(history)
     if top_col == 0 or top_doz == 0:
         return ""
 
@@ -153,7 +157,8 @@ def analyze_absence_alert(history: list[int]) -> str:
             break
         streak += 1
 
-    if streak >= 5:
+    # الشرط الجديد: 8 مرات
+    if streak >= 8:
         return f"🟢 <b>تنبيه:</b> لم يذهب العمود أو المربع {streak} مرات!"
     else:
         return ""
@@ -194,7 +199,6 @@ def analyze_interrupted_streak(history: list[int]) -> str:
             has_data = True
             color_ar = get_color_ar(state["target_color"])
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            # التعديل: إضافة "العب 30"
             lines.append(f"• الرقم {num_str}: تبعه {color_ar} <b>{count}</b> مرات (بدون انكسار). <b>العب 30!</b>")
 
     if not has_data:
@@ -276,9 +280,8 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يرسل تقريرين: (القوة، والسلاسل المتقطعة).\n"
-        f"• يبحث في آخر 90 لفة للعمود والمربع.\n"
-        f"• يضع 🟢 العب 10 للعمود والمربع إذا غابوا 5 مرات.\n"
-        f"• يكتب العب 30 للون إذا تحققت الشروط.\n\n"
+        f"• يعرض كم مرة طاح في العمود والمربع.\n"
+        f"• يضع 🟢 العب 10 إذا غابوا 8 مرات.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -322,7 +325,7 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     # 1. تقرير القوة
     send(chat_id, header + analyze_strongest(history))
 
-    # 2. تقرير التنبيه (الغياب 5 مرات)
+    # 2. تقرير التنبيه (الغياب 8 مرات)
     alert_report = analyze_absence_alert(history)
     if alert_report:
         send(chat_id, alert_report)
