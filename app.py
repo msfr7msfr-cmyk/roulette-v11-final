@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V304 (Show Count + Alert at 8 Spins)."""
+"""Roulette bot — V305 (Added Size Streak 3-7 + Alert at 10 Spins)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V304"
+BOT_VERSION = "V305"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -70,6 +70,12 @@ def get_dozen_name(d: int) -> str:
     if d == 3: return "الثالث (25-36)"
     return ""
 
+def is_high(n: int) -> bool:
+    return 19 <= n <= 36
+
+def is_low(n: int) -> bool:
+    return 1 <= n <= 18
+
 # ============ PARSING ============
 def parse_numbers(text: str) -> list[int]:
     normalized = "".join(
@@ -101,7 +107,6 @@ def parse_numbers(text: str) -> list[int]:
 
 # ============ CORE LOGIC ============
 def get_strongest(history: list[int]) -> tuple[int, int, int, int]:
-    """يرجع (top_col, col_count, top_doz, doz_count)"""
     recent_90 = history[-90:] if len(history) >= 90 else history[:]
     col_counter = Counter()
     doz_counter = Counter()
@@ -125,7 +130,6 @@ def analyze_strongest(history: list[int]) -> str:
     if top_col == 0 or top_doz == 0:
         return "❌ لا توجد بيانات كافية."
 
-    # حساب الغياب
     col_absence = 0
     for n in reversed(history):
         if get_column(n) == top_col: break
@@ -136,9 +140,9 @@ def analyze_strongest(history: list[int]) -> str:
         if get_dozen(n) == top_doz: break
         doz_absence += 1
 
-    # الشرط الجديد: 8 مرات
-    col_alert = " 🟢 العب 10" if col_absence >= 8 else ""
-    doz_alert = " 🟢 العب 10" if doz_absence >= 8 else ""
+    # التعديل: 10 مرات
+    col_alert = " 🟢 العب 10" if col_absence >= 10 else ""
+    doz_alert = " 🟢 العب 10" if doz_absence >= 10 else ""
 
     lines = ["🔥 <b>تحليل القوة (آخر 90 لفة):</b>"]
     lines.append(f"📊 <b>أقوى عمود:</b> {get_column_name(top_col)} (طاح {col_count} مرة){col_alert}")
@@ -157,17 +161,18 @@ def analyze_absence_alert(history: list[int]) -> str:
             break
         streak += 1
 
-    # الشرط الجديد: 8 مرات
-    if streak >= 8:
+    # التعديل: 10 مرات
+    if streak >= 10:
         return f"🟢 <b>تنبيه:</b> لم يذهب العمود أو المربع {streak} مرات!"
     else:
         return ""
 
-def analyze_interrupted_streak(history: list[int]) -> str:
+def analyze_interrupted_streak(history: list[int], mode: str) -> str:
+    """mode: 'color' أو 'size'"""
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
-    tracker = {i: {"streak": 0, "target_color": None} for i in range(37)}
+    tracker = {i: {"streak": 0, "target": None} for i in range(37)}
     
     for i in range(len(recent) - 1):
         num = recent[i]
@@ -175,20 +180,29 @@ def analyze_interrupted_streak(history: list[int]) -> str:
         
         if num == 0 or next_num == 0: continue
         
-        next_color = get_color(next_num)
+        if mode == 'color':
+            target_val = get_color(next_num)
+        else:
+            if is_high(next_num): target_val = "HIGH"
+            elif is_low(next_num): target_val = "LOW"
+            else: target_val = None
+            
+        if target_val is None: continue
+        
         state = tracker[num]
         
-        if state["target_color"] is None:
-            state["target_color"] = next_color
+        if state["target"] is None:
+            state["target"] = target_val
             state["streak"] = 1
         else:
-            if next_color == state["target_color"]:
+            if target_val == state["target"]:
                 state["streak"] += 1
             else:
                 state["streak"] = 0
-                state["target_color"] = None
+                state["target"] = None
 
-    lines = ["🎯 <b>السلاسل المتقطعة (3 إلى 7 مرات):</b>"]
+    title = "السلاسل المتقطعة (اللون)" if mode == 'color' else "السلاسل المتقطعة (كبير/صغير)"
+    lines = [f"🎯 <b>{title} (3 إلى 7 مرات):</b>"]
     has_data = False
 
     for num in sorted(tracker.keys()):
@@ -197,9 +211,13 @@ def analyze_interrupted_streak(history: list[int]) -> str:
         
         if 3 <= count <= 7:
             has_data = True
-            color_ar = get_color_ar(state["target_color"])
+            if mode == 'color':
+                target_ar = get_color_ar(state["target"])
+            else:
+                target_ar = "كبير 🔺" if state["target"] == "HIGH" else "صغير 🔻"
+                
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str}: تبعه {color_ar} <b>{count}</b> مرات (بدون انكسار). <b>العب 30!</b>")
+            lines.append(f"• الرقم {num_str}: تبعه {target_ar} <b>{count}</b> مرات. <b>العب 30!</b>")
 
     if not has_data:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
@@ -279,9 +297,9 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يرسل تقريرين: (القوة، والسلاسل المتقطعة).\n"
-        f"• يعرض كم مرة طاح في العمود والمربع.\n"
-        f"• يضع 🟢 العب 10 إذا غابوا 8 مرات.\n\n"
+        f"• يرسل 4 تقارير: (القوة، التنبيه، سلاسل اللون، سلاسل الحجم).\n"
+        f"• يضع 🟢 العب 10 إذا غاب العمود/المربع 10 مرات.\n"
+        f"• يكتب العب 30 للسلاسل من 3 إلى 7.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -325,13 +343,16 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     # 1. تقرير القوة
     send(chat_id, header + analyze_strongest(history))
 
-    # 2. تقرير التنبيه (الغياب 8 مرات)
+    # 2. تقرير التنبيه (الغياب 10 مرات)
     alert_report = analyze_absence_alert(history)
     if alert_report:
         send(chat_id, alert_report)
 
-    # 3. تقرير السلاسل المتقطعة
-    send(chat_id, analyze_interrupted_streak(history))
+    # 3. سلاسل اللون
+    send(chat_id, analyze_interrupted_streak(history, 'color'))
+
+    # 4. سلاسل الحجم (كبير/صغير) - الجديد
+    send(chat_id, analyze_interrupted_streak(history, 'size'))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
