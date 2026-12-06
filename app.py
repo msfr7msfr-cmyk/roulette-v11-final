@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V306 (Interrupted Streaks 4-8 for Color & Size)."""
+"""Roulette bot — V307 (Added: Escape from Wheel Neighbors 4-8)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V306"
+BOT_VERSION = "V307"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -75,6 +75,16 @@ def is_high(n: int) -> bool:
 
 def is_low(n: int) -> bool:
     return 1 <= n <= 18
+
+# دالة لجلب الجيران على العجلة (يمين ويسار)
+def get_wheel_neighbors(n: int) -> set[int]:
+    if n == 0: return set()
+    idx = WHEEL_INDEX.get(n)
+    if idx is None: return set()
+    
+    right = (idx + 1) % WHEEL_SIZE
+    left = (idx - 1) % WHEEL_SIZE
+    return {WHEEL_INDEX[right], WHEEL_INDEX[left]}
 
 # ============ PARSING ============
 def parse_numbers(text: str) -> list[int]:
@@ -166,7 +176,6 @@ def analyze_absence_alert(history: list[int]) -> str:
         return ""
 
 def analyze_interrupted_streak(history: list[int], mode: str) -> str:
-    """mode: 'color' أو 'size'"""
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
@@ -200,14 +209,13 @@ def analyze_interrupted_streak(history: list[int], mode: str) -> str:
                 state["target"] = None
 
     title = "السلاسل المتقطعة (اللون)" if mode == 'color' else "السلاسل المتقطعة (كبير/صغير)"
-    lines = [f"🎯 <b>{title} (4 إلى 8 مرات):</b>"] # التعديل هنا: 4 إلى 8
+    lines = [f"🎯 <b>{title} (4 إلى 8 مرات):</b>"]
     has_data = False
 
     for num in sorted(tracker.keys()):
         state = tracker[num]
         count = state["streak"]
         
-        # التعديل هنا: من 4 إلى 8
         if 4 <= count <= 8:
             has_data = True
             if mode == 'color':
@@ -217,6 +225,39 @@ def analyze_interrupted_streak(history: list[int], mode: str) -> str:
                 
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
             lines.append(f"• الرقم {num_str}: تبعه {target_ar} <b>{count}</b> مرات. <b>العب 30!</b>")
+
+    if not has_data:
+        lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
+
+    return "\n".join(lines)
+
+def analyze_wheel_neighbors_escape(history: list[int]) -> str:
+    """الفكرة الجديدة: الرقم يهرب من جيرانه (نفسه أو رقم مجاور على العجلة)."""
+    recent = history[-250:] if len(history) >= 250 else history[:]
+    last_num = history[-1]
+    
+    tracker = {i: 0 for i in range(37)}
+    
+    for i in range(len(recent) - 1):
+        num = recent[i]
+        next_num = recent[i+1]
+        
+        if num == 0 or next_num == 0: continue
+        
+        neighbors = get_wheel_neighbors(num)
+        # إذا كان الرقم التالي ليس نفس الرقم وليس من جيرانه
+        if next_num != num and next_num not in neighbors:
+            tracker[num] += 1
+
+    lines = ["🎯 <b>الأرقام التي تهرب من جيرانها (4 إلى 8 مرات):</b>"]
+    has_data = False
+
+    for num in sorted(tracker.keys()):
+        count = tracker[num]
+        if 4 <= count <= 8:
+            has_data = True
+            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
+            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): لم يعد هو أو جاره <b>{count}</b> مرات.")
 
     if not has_data:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
@@ -296,8 +337,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يرسل 4 تقارير: (القوة، التنبيه، سلاسل اللون، سلاسل الحجم).\n"
-        f"• يعرض السلاسل من 4 إلى 8 مرات فقط.\n"
+        f"• يرسل 5 تقارير: (القوة، التنبيه، اللون، الحجم، الهروب من الجيران).\n"
+        f"• كل التقارير تعرض من 4 إلى 8 مرات.\n"
         f"• يضع 🟢 العب 10 إذا غاب العمود/المربع 10 مرات.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
@@ -350,8 +391,11 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     # 3. سلاسل اللون
     send(chat_id, analyze_interrupted_streak(history, 'color'))
 
-    # 4. سلاسل الحجم (كبير/صغير) - الجديد
+    # 4. سلاسل الحجم
     send(chat_id, analyze_interrupted_streak(history, 'size'))
+
+    # 5. الهروب من الجيران (الجديد)
+    send(chat_id, analyze_wheel_neighbors_escape(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
