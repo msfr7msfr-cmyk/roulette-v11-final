@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V316 (Only Pairs: Size 2-4 and Color 2-4)."""
+"""Roulette bot — V318 (Fixed Alternation Reset Logic)."""
 from __future__ import annotations
 
 import hmac
@@ -18,7 +18,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V316"
+BOT_VERSION = "V318"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -83,7 +83,7 @@ def parse_numbers(text: str) -> list[int]:
 
 # ============ CORE LOGIC ============
 def analyze_pairs_streak(history: list[int], mode: str) -> str:
-    """يعرض الأرقام التي تبعها لفتين من نفس النوع (من 2 إلى 4 مرات)."""
+    """لفتين من نفس النوع (2-4 مرات)."""
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
@@ -97,10 +97,8 @@ def analyze_pairs_streak(history: list[int], mode: str) -> str:
         if num == 0 or next1 == 0 or next2 == 0: continue
         
         if mode == 'size':
-            if is_high(next1) and is_high(next2):
-                pair_type = "كبير"
-            elif is_low(next1) and is_low(next2):
-                pair_type = "صغير"
+            if is_high(next1) and is_high(next2): pair_type = "كبير"
+            elif is_low(next1) and is_low(next2): pair_type = "صغير"
             else:
                 tracker[num]["count"] = 0
                 tracker[num]["type"] = None
@@ -108,8 +106,7 @@ def analyze_pairs_streak(history: list[int], mode: str) -> str:
         else:
             color1 = get_color(next1)
             color2 = get_color(next2)
-            if color1 == color2 and color1 != "ZERO":
-                pair_type = get_color_ar(color1)
+            if color1 == color2 and color1 != "ZERO": pair_type = get_color_ar(color1)
             else:
                 tracker[num]["count"] = 0
                 tracker[num]["type"] = None
@@ -128,11 +125,57 @@ def analyze_pairs_streak(history: list[int], mode: str) -> str:
 
     for num in sorted(tracker.keys()):
         state = tracker[num]
-        # الشرط: من 2 إلى 4 مرات
         if 2 <= state["count"] <= 4:
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
             lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): تكرر <b>{state['type']}</b> في <b>{state['count']}</b> مرات.")
+
+    if not has_data:
+        lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
+
+    return "\n".join(lines)
+
+def analyze_alternation(history: list[int], mode: str) -> str:
+    """تبديل بين اللونين أو الحجمين (2-4 مرات). مع المسح إذا لم يحدث تبديل."""
+    recent = history[-250:] if len(history) >= 250 else history[:]
+    last_num = history[-1]
+    
+    tracker = {i: 0 for i in range(37)}
+    
+    for i in range(len(recent) - 2):
+        num = recent[i]
+        next1 = recent[i+1]
+        next2 = recent[i+2]
+        
+        if num == 0 or next1 == 0 or next2 == 0: continue
+        
+        if mode == 'size':
+            # الشرط: واحد كبير وواحد صغير (تبديل)
+            if (is_high(next1) and is_low(next2)) or (is_low(next1) and is_high(next2)):
+                tracker[num] += 1
+            else:
+                # إذا لم يحدث تبديل، نمسح العداد
+                tracker[num] = 0
+        else:
+            # الشرط: واحد أحمر وواحد أسود (تبديل)
+            c1 = get_color(next1)
+            c2 = get_color(next2)
+            if (c1 == "RED" and c2 == "BLACK") or (c1 == "BLACK" and c2 == "RED"):
+                tracker[num] += 1
+            else:
+                # إذا لم يحدث تبديل، نمسح العداد
+                tracker[num] = 0
+
+    title = "تبديل كبير/صغير" if mode == 'size' else "تبديل اللون"
+    lines = [f"🎯 <b>الأرقام التي يتبعها {title} (2 إلى 4 مرات):</b>"]
+    has_data = False
+
+    for num in sorted(tracker.keys()):
+        count = tracker[num]
+        if 2 <= count <= 4:
+            has_data = True
+            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
+            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): تكرر التبديل <b>{count}</b> مرات.")
 
     if not has_data:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
@@ -212,7 +255,7 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يرسل تقريرين فقط: (لفتين كبير/صغير، لفتين لون).\n"
+        f"• يرسل 4 تقارير: (لفتين كبير/صغير، لفتين لون، تبديل كبير/صغير، تبديل لون).\n"
         f"• يعرض الأرقام التي تكررت من 2 إلى 4 مرات.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
@@ -239,7 +282,6 @@ def handle_spin(chat_id: str, update_id: str, number: int) -> None:
     send_reports(chat_id, history, is_new=False, last_num=number)
 
 def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int = None):
-    # إذا كان تفعيل، نرسل رسالة ترحيب فقط
     if is_new:
         send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 إجمالي الأرقام المسجلة: {len(history)} لفة.")
         return
@@ -264,6 +306,12 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
 
     # 2. لفتين لون
     send(chat_id, analyze_pairs_streak(history, 'color'))
+
+    # 3. تبديل كبير/صغير
+    send(chat_id, analyze_alternation(history, 'size'))
+
+    # 4. تبديل لون
+    send(chat_id, analyze_alternation(history, 'color'))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
