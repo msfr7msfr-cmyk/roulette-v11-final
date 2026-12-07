@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V312 (Reset on Break for Same Size Pairs)."""
+"""Roulette bot — V314 (Added Same-Color Pairs 3-5, Keep All Old Sections)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V312"
+BOT_VERSION = "V314"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -222,8 +222,11 @@ def analyze_interrupted_streak(history: list[int], mode: str) -> str:
 
     return "\n".join(lines)
 
-def analyze_same_size_pairs(history: list[int]) -> str:
-    """الفكرة الجديدة: الرقم يتبعه لفتين من نفس الحجم (كبير/كبير أو صغير/صغير)، بشرط عدم الانكسار."""
+def analyze_pairs_streak(history: list[int], mode: str) -> str:
+    """
+    يحلل اللفتين المتتاليتين من نفس النوع (حجم أو لون).
+    يعرض الأرقام التي تكرر معها هذا السيناريو من 3 إلى 5 مرات.
+    """
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
@@ -236,34 +239,42 @@ def analyze_same_size_pairs(history: list[int]) -> str:
         
         if num == 0 or next1 == 0 or next2 == 0: continue
         
-        # التحقق من أن اللفتين التاليتين من نفس الحجم
-        if is_high(next1) and is_high(next2):
-            pair_type = "كبير"
-        elif is_low(next1) and is_low(next2):
-            pair_type = "صغير"
+        if mode == 'size':
+            if is_high(next1) and is_high(next2):
+                pair_type = "كبير"
+            elif is_low(next1) and is_low(next2):
+                pair_type = "صغير"
+            else:
+                tracker[num]["count"] = 0
+                tracker[num]["type"] = None
+                continue
         else:
-            # إذا لم يكونوا من نفس الحجم (كبير/صغير أو صغير/كبير)، نمسح عداد الرقم
-            tracker[num]["count"] = 0
-            tracker[num]["type"] = None
-            continue
+            color1 = get_color(next1)
+            color2 = get_color(next2)
+            if color1 == color2 and color1 != "ZERO":
+                pair_type = get_color_ar(color1)
+            else:
+                tracker[num]["count"] = 0
+                tracker[num]["type"] = None
+                continue
             
         state = tracker[num]
         if state["type"] == pair_type:
             state["count"] += 1
         else:
-            # إذا تغير النوع (كان كبير وصار صغير)، نمسح ونبدأ من 1
             state["type"] = pair_type
             state["count"] = 1
 
-    lines = ["🎯 <b>الأرقام التي يتبعها لفتين من نفس الحجم (تكررت مرتين بدون انكسار):</b>"]
+    title = "لفتين كبير/صغير" if mode == 'size' else "لفتين لون"
+    lines = [f"🎯 <b>الأرقام التي يتبعها {title} (3 إلى 5 مرات):</b>"]
     has_data = False
 
     for num in sorted(tracker.keys()):
         state = tracker[num]
-        if state["count"] == 2:
+        if 3 <= state["count"] <= 5:
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): تكرر <b>{state['type']}</b> في <b>مرتين</b>.")
+            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): تكرر <b>{state['type']}</b> في <b>{state['count']}</b> مرات.")
 
     if not has_data:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
@@ -343,8 +354,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يرسل 5 تقارير: (القوة، التنبيه، اللون، الحجم، لفتين من نفس الحجم).\n"
-        f"• يعرض الأرقام التي تبعها لفتين من نفس الحجم وتكررت مرتين (بدون انكسار).\n\n"
+        f"• يرسل 6 تقارير: (القوة، التنبيه، اللون، الحجم، لفتين حجم، لفتين لون).\n"
+        f"• يعرض لفتين الحجم واللون من 3 إلى 5 مرات.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -388,19 +399,22 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     # 1. تقرير القوة
     send(chat_id, header + analyze_strongest(history))
 
-    # 2. تقرير التنبيه (الغياب 10 مرات)
+    # 2. تقرير التنبيه
     alert_report = analyze_absence_alert(history)
     if alert_report:
         send(chat_id, alert_report)
 
-    # 3. سلاسل اللون
+    # 3. سلاسل اللون (الأرقام)
     send(chat_id, analyze_interrupted_streak(history, 'color'))
 
-    # 4. سلاسل الحجم
+    # 4. سلاسل الحجم (الأرقام)
     send(chat_id, analyze_interrupted_streak(history, 'size'))
 
-    # 5. لفتين من نفس الحجم بعد الرقم (المعدل)
-    send(chat_id, analyze_same_size_pairs(history))
+    # 5. لفتين كبير/صغير (الأرقام)
+    send(chat_id, analyze_pairs_streak(history, 'size'))
+
+    # 6. لفتين لون (الأرقام) - المربع الجديد
+    send(chat_id, analyze_pairs_streak(history, 'color'))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
