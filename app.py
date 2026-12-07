@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V318 (Fixed Alternation Reset Logic)."""
+"""Roulette bot — V319 (Replace Alternation with 3-Spin Streak)."""
 from __future__ import annotations
 
 import hmac
@@ -18,7 +18,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V318"
+BOT_VERSION = "V319"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -135,47 +135,55 @@ def analyze_pairs_streak(history: list[int], mode: str) -> str:
 
     return "\n".join(lines)
 
-def analyze_alternation(history: list[int], mode: str) -> str:
-    """تبديل بين اللونين أو الحجمين (2-4 مرات). مع المسح إذا لم يحدث تبديل."""
+def analyze_triple_streak(history: list[int], mode: str) -> str:
+    """3 لفات من نفس النوع ورا بعض (2-4 مرات)."""
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
-    tracker = {i: 0 for i in range(37)}
+    tracker = {i: {"count": 0, "type": None} for i in range(37)}
     
-    for i in range(len(recent) - 2):
+    for i in range(len(recent) - 3):
         num = recent[i]
         next1 = recent[i+1]
         next2 = recent[i+2]
+        next3 = recent[i+3]
         
-        if num == 0 or next1 == 0 or next2 == 0: continue
+        if num == 0 or next1 == 0 or next2 == 0 or next3 == 0: continue
         
         if mode == 'size':
-            # الشرط: واحد كبير وواحد صغير (تبديل)
-            if (is_high(next1) and is_low(next2)) or (is_low(next1) and is_high(next2)):
-                tracker[num] += 1
+            if is_high(next1) and is_high(next2) and is_high(next3): pair_type = "كبير"
+            elif is_low(next1) and is_low(next2) and is_low(next3): pair_type = "صغير"
             else:
-                # إذا لم يحدث تبديل، نمسح العداد
-                tracker[num] = 0
+                tracker[num]["count"] = 0
+                tracker[num]["type"] = None
+                continue
         else:
-            # الشرط: واحد أحمر وواحد أسود (تبديل)
-            c1 = get_color(next1)
-            c2 = get_color(next2)
-            if (c1 == "RED" and c2 == "BLACK") or (c1 == "BLACK" and c2 == "RED"):
-                tracker[num] += 1
+            color1 = get_color(next1)
+            color2 = get_color(next2)
+            color3 = get_color(next3)
+            if color1 == color2 == color3 and color1 != "ZERO": pair_type = get_color_ar(color1)
             else:
-                # إذا لم يحدث تبديل، نمسح العداد
-                tracker[num] = 0
+                tracker[num]["count"] = 0
+                tracker[num]["type"] = None
+                continue
+            
+        state = tracker[num]
+        if state["type"] == pair_type:
+            state["count"] += 1
+        else:
+            state["type"] = pair_type
+            state["count"] = 1
 
-    title = "تبديل كبير/صغير" if mode == 'size' else "تبديل اللون"
+    title = "ثلاث لفات كبير/صغير" if mode == 'size' else "ثلاث لفات لون"
     lines = [f"🎯 <b>الأرقام التي يتبعها {title} (2 إلى 4 مرات):</b>"]
     has_data = False
 
     for num in sorted(tracker.keys()):
-        count = tracker[num]
-        if 2 <= count <= 4:
+        state = tracker[num]
+        if 2 <= state["count"] <= 4:
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): تكرر التبديل <b>{count}</b> مرات.")
+            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): تكرر <b>{state['type']}</b> في <b>{state['count']}</b> مرات.")
 
     if not has_data:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
@@ -255,7 +263,7 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يرسل 4 تقارير: (لفتين كبير/صغير، لفتين لون، تبديل كبير/صغير، تبديل لون).\n"
+        f"• يرسل 4 تقارير: (لفتين كبير/صغير، لفتين لون، ثلاث لفات كبير/صغير، ثلاث لفات لون).\n"
         f"• يعرض الأرقام التي تكررت من 2 إلى 4 مرات.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
@@ -307,11 +315,11 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     # 2. لفتين لون
     send(chat_id, analyze_pairs_streak(history, 'color'))
 
-    # 3. تبديل كبير/صغير
-    send(chat_id, analyze_alternation(history, 'size'))
+    # 3. ثلاث لفات كبير/صغير (بدل التبديل)
+    send(chat_id, analyze_triple_streak(history, 'size'))
 
-    # 4. تبديل لون
-    send(chat_id, analyze_alternation(history, 'color'))
+    # 4. ثلاث لفات لون (بدل التبديل)
+    send(chat_id, analyze_triple_streak(history, 'color'))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
