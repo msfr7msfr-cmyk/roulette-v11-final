@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V315 (Color Pairs 2-5, Size Pairs 3-5)."""
+"""Roulette bot — V316 (Only Pairs: Size 2-4 and Color 2-4)."""
 from __future__ import annotations
 
 import hmac
@@ -12,14 +12,13 @@ import secrets
 import sqlite3
 import time
 import unicodedata
-from collections import Counter
 from typing import Any
 
 import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V315"
+BOT_VERSION = "V316"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -46,30 +45,6 @@ def get_color_ar(c: str) -> str:
     if c == "RED": return "🔴 أحمر"
     if c == "BLACK": return "⚫ أسود"
     return "🟢 صفر"
-
-def get_column(n: int) -> int:
-    if n == 0: return 0
-    if n % 3 == 1: return 1
-    if n % 3 == 2: return 2
-    return 3
-
-def get_column_name(c: int) -> str:
-    if c == 1: return "الأول (1, 4, 7...)"
-    if c == 2: return "الثاني (2, 5, 8...)"
-    if c == 3: return "الثالث (3, 6, 9...)"
-    return ""
-
-def get_dozen(n: int) -> int:
-    if 1 <= n <= 12: return 1
-    if 13 <= n <= 24: return 2
-    if 25 <= n <= 36: return 3
-    return 0
-
-def get_dozen_name(d: int) -> str:
-    if d == 1: return "الأول (1-12)"
-    if d == 2: return "الثاني (13-24)"
-    if d == 3: return "الثالث (25-36)"
-    return ""
 
 def is_high(n: int) -> bool:
     return 19 <= n <= 36
@@ -107,122 +82,8 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC ============
-def get_strongest(history: list[int]) -> tuple[int, int, int, int]:
-    recent_90 = history[-90:] if len(history) >= 90 else history[:]
-    col_counter = Counter()
-    doz_counter = Counter()
-
-    for num in recent_90:
-        if num == 0: continue
-        c = get_column(num)
-        d = get_dozen(num)
-        if c > 0: col_counter[c] += 1
-        if d > 0: doz_counter[d] += 1
-
-    if not col_counter or not doz_counter:
-        return 0, 0, 0, 0
-
-    top_col, col_count = col_counter.most_common(1)[0]
-    top_doz, doz_count = doz_counter.most_common(1)[0]
-    return top_col, col_count, top_doz, doz_count
-
-def analyze_strongest(history: list[int]) -> str:
-    top_col, col_count, top_doz, doz_count = get_strongest(history)
-    if top_col == 0 or top_doz == 0:
-        return "❌ لا توجد بيانات كافية."
-
-    col_absence = 0
-    for n in reversed(history):
-        if get_column(n) == top_col: break
-        col_absence += 1
-        
-    doz_absence = 0
-    for n in reversed(history):
-        if get_dozen(n) == top_doz: break
-        doz_absence += 1
-
-    col_alert = " 🟢 العب 10" if col_absence >= 10 else ""
-    doz_alert = " 🟢 العب 10" if doz_absence >= 10 else ""
-
-    lines = ["🔥 <b>تحليل القوة (آخر 90 لفة):</b>"]
-    lines.append(f"📊 <b>أقوى عمود:</b> {get_column_name(top_col)} (طاح {col_count} مرة){col_alert}")
-    lines.append(f"📊 <b>أقوى مربع:</b> {get_dozen_name(top_doz)} (طاح {doz_count} مرة){doz_alert}")
-    return "\n".join(lines)
-
-def analyze_absence_alert(history: list[int]) -> str:
-    top_col, _, top_doz, _ = get_strongest(history)
-    if top_col == 0 or top_doz == 0:
-        return ""
-
-    streak = 0
-    for n in reversed(history):
-        if n == 0: continue
-        if get_column(n) == top_col or get_dozen(n) == top_doz:
-            break
-        streak += 1
-
-    if streak >= 10:
-        return f"🟢 <b>تنبيه:</b> لم يذهب العمود أو المربع {streak} مرات!"
-    else:
-        return ""
-
-def analyze_interrupted_streak(history: list[int], mode: str) -> str:
-    recent = history[-250:] if len(history) >= 250 else history[:]
-    last_num = history[-1]
-    
-    tracker = {i: {"streak": 0, "target": None} for i in range(37)}
-    
-    for i in range(len(recent) - 1):
-        num = recent[i]
-        next_num = recent[i+1]
-        
-        if num == 0 or next_num == 0: continue
-        
-        if mode == 'color':
-            target_val = get_color(next_num)
-        else:
-            if is_high(next_num): target_val = "HIGH"
-            elif is_low(next_num): target_val = "LOW"
-            else: target_val = None
-            
-        if target_val is None: continue
-        
-        state = tracker[num]
-        
-        if state["target"] is None:
-            state["target"] = target_val
-            state["streak"] = 1
-        else:
-            if target_val == state["target"]:
-                state["streak"] += 1
-            else:
-                state["streak"] = 0
-                state["target"] = None
-
-    title = "السلاسل المتقطعة (اللون)" if mode == 'color' else "السلاسل المتقطعة (كبير/صغير)"
-    lines = [f"🎯 <b>{title} (4 إلى 8 مرات):</b>"]
-    has_data = False
-
-    for num in sorted(tracker.keys()):
-        state = tracker[num]
-        count = state["streak"]
-        
-        if 4 <= count <= 8:
-            has_data = True
-            if mode == 'color':
-                target_ar = get_color_ar(state["target"])
-            else:
-                target_ar = "كبير 🔺" if state["target"] == "HIGH" else "صغير 🔻"
-                
-            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str}: تبعه {target_ar} <b>{count}</b> مرات. <b>العب 30!</b>")
-
-    if not has_data:
-        lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
-
-    return "\n".join(lines)
-
 def analyze_pairs_streak(history: list[int], mode: str) -> str:
+    """يعرض الأرقام التي تبعها لفتين من نفس النوع (من 2 إلى 4 مرات)."""
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
@@ -262,14 +123,13 @@ def analyze_pairs_streak(history: list[int], mode: str) -> str:
             state["count"] = 1
 
     title = "لفتين كبير/صغير" if mode == 'size' else "لفتين لون"
-    lines = [f"🎯 <b>الأرقام التي يتبعها {title}:</b>"]
+    lines = [f"🎯 <b>الأرقام التي يتبعها {title} (2 إلى 4 مرات):</b>"]
     has_data = False
 
     for num in sorted(tracker.keys()):
         state = tracker[num]
-        
-        # التعديل هنا: اللون من 2 إلى 5، الحجم من 3 إلى 5
-        if (mode == 'color' and 2 <= state["count"] <= 5) or (mode == 'size' and 3 <= state["count"] <= 5):
+        # الشرط: من 2 إلى 4 مرات
+        if 2 <= state["count"] <= 4:
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
             lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): تكرر <b>{state['type']}</b> في <b>{state['count']}</b> مرات.")
@@ -352,8 +212,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يرسل 6 تقارير: (القوة، التنبيه، اللون، الحجم، لفتين حجم، لفتين لون).\n"
-        f"• لفتين اللون من 2 إلى 5 مرات، ولفتين الحجم من 3 إلى 5 مرات.\n\n"
+        f"• يرسل تقريرين فقط: (لفتين كبير/صغير، لفتين لون).\n"
+        f"• يعرض الأرقام التي تكررت من 2 إلى 4 مرات.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -379,6 +239,11 @@ def handle_spin(chat_id: str, update_id: str, number: int) -> None:
     send_reports(chat_id, history, is_new=False, last_num=number)
 
 def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int = None):
+    # إذا كان تفعيل، نرسل رسالة ترحيب فقط
+    if is_new:
+        send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 إجمالي الأرقام المسجلة: {len(history)} لفة.")
+        return
+
     last_num_str = "لا يوجد"
     if last_num is not None:
         last_num_str = f"<b>{last_num}</b> ({get_color_ar(get_color(last_num))})"
@@ -386,7 +251,7 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
         last_num_str = f"<b>{history[-1]}</b> ({get_color_ar(get_color(history[-1]))})"
         
     header = (
-        f"<b>{BOT_VERSION} — {'تم التفعيل' if is_new else f'اللفة: {last_num}'}</b>\n"
+        f"<b>{BOT_VERSION} — اللفة: {last_num}</b>\n"
         f"📚 <b>إجمالي الأرقام المسجلة:</b> {len(history)} لفة\n"
         f"🎯 <b>آخر رقم:</b> {last_num_str}\n\n"
     )
@@ -394,24 +259,10 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    # 1. تقرير القوة
-    send(chat_id, header + analyze_strongest(history))
+    # 1. لفتين كبير/صغير
+    send(chat_id, header + analyze_pairs_streak(history, 'size'))
 
-    # 2. تقرير التنبيه
-    alert_report = analyze_absence_alert(history)
-    if alert_report:
-        send(chat_id, alert_report)
-
-    # 3. سلاسل اللون (الأرقام)
-    send(chat_id, analyze_interrupted_streak(history, 'color'))
-
-    # 4. سلاسل الحجم (الأرقام)
-    send(chat_id, analyze_interrupted_streak(history, 'size'))
-
-    # 5. لفتين كبير/صغير (من 3 إلى 5)
-    send(chat_id, analyze_pairs_streak(history, 'size'))
-
-    # 6. لفتين لون (من 2 إلى 5)
+    # 2. لفتين لون
     send(chat_id, analyze_pairs_streak(history, 'color'))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
