@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V311 (Same Size Two-Spin Streak after Number in 250)."""
+"""Roulette bot — V312 (Reset on Break for Same Size Pairs)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V311"
+BOT_VERSION = "V312"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -223,11 +223,10 @@ def analyze_interrupted_streak(history: list[int], mode: str) -> str:
     return "\n".join(lines)
 
 def analyze_same_size_pairs(history: list[int]) -> str:
-    """الفكرة الجديدة: الرقم يتبعه لفتين من نفس الحجم (كبير/كبير أو صغير/صغير)، تتكرر مرتين."""
+    """الفكرة الجديدة: الرقم يتبعه لفتين من نفس الحجم (كبير/كبير أو صغير/صغير)، بشرط عدم الانكسار."""
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
-    # tracker[num] = {"count": 0, "type": None}
     tracker = {i: {"count": 0, "type": None} for i in range(37)}
     
     for i in range(len(recent) - 2):
@@ -243,22 +242,24 @@ def analyze_same_size_pairs(history: list[int]) -> str:
         elif is_low(next1) and is_low(next2):
             pair_type = "صغير"
         else:
+            # إذا لم يكونوا من نفس الحجم (كبير/صغير أو صغير/كبير)، نمسح عداد الرقم
+            tracker[num]["count"] = 0
+            tracker[num]["type"] = None
             continue
             
-        # إذا كان الرقم يطابق نفس النوع، نزيد العداد
         state = tracker[num]
         if state["type"] == pair_type:
             state["count"] += 1
         else:
+            # إذا تغير النوع (كان كبير وصار صغير)، نمسح ونبدأ من 1
             state["type"] = pair_type
             state["count"] = 1
 
-    lines = ["🎯 <b>الأرقام التي يتبعها لفتين من نفس الحجم (تكررت مرتين في آخر 250 لفة):</b>"]
+    lines = ["🎯 <b>الأرقام التي يتبعها لفتين من نفس الحجم (تكررت مرتين بدون انكسار):</b>"]
     has_data = False
 
     for num in sorted(tracker.keys()):
         state = tracker[num]
-        # الشرط: مرتين (إذا زاد عن مرتين لا يظهر)
         if state["count"] == 2:
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
@@ -343,7 +344,7 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يرسل 5 تقارير: (القوة، التنبيه، اللون، الحجم، لفتين من نفس الحجم).\n"
-        f"• يعرض الأرقام التي تبعها لفتين من نفس الحجم وتكررت مرتين.\n\n"
+        f"• يعرض الأرقام التي تبعها لفتين من نفس الحجم وتكررت مرتين (بدون انكسار).\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
