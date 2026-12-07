@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V310 (Wheel Neighbors Escape: 7-10)."""
+"""Roulette bot — V311 (Same Size Two-Spin Streak after Number in 250)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V310"
+BOT_VERSION = "V311"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -31,7 +31,7 @@ log = logging.getLogger("roulette_bot")
 HTTP = requests.Session()
 
 # ============ WHEEL & CATEGORIES ============
-WHEEL = list(range(37)) # ✅ تم إصلاح الخطأ
+WHEEL = list(range(37)) 
 WHEEL_SIZE = 37
 WHEEL_INDEX = {n: i for i, n in enumerate(WHEEL)}
 RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
@@ -76,12 +76,6 @@ def is_high(n: int) -> bool:
 
 def is_low(n: int) -> bool:
     return 1 <= n <= 18
-
-def get_wheel_neighbors(n: int) -> set[int]:
-    if n == 0: return set()
-    idx = WHEEL_INDEX.get(n)
-    if idx is None: return set()
-    return {WHEEL[(idx + 1) % WHEEL_SIZE], WHEEL[(idx - 1) % WHEEL_SIZE]}
 
 # ============ PARSING ============
 def parse_numbers(text: str) -> list[int]:
@@ -228,36 +222,47 @@ def analyze_interrupted_streak(history: list[int], mode: str) -> str:
 
     return "\n".join(lines)
 
-def analyze_wheel_neighbors_escape(history: list[int]) -> str:
-    """الفكرة: الهروب من الجيران (من 7 إلى 10 مرات)، مع المسح عند التكرار المباشر أو الجار."""
+def analyze_same_size_pairs(history: list[int]) -> str:
+    """الفكرة الجديدة: الرقم يتبعه لفتين من نفس الحجم (كبير/كبير أو صغير/صغير)، تتكرر مرتين."""
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
-    tracker = {i: 0 for i in range(37)}
+    # tracker[num] = {"count": 0, "type": None}
+    tracker = {i: {"count": 0, "type": None} for i in range(37)}
     
-    for i in range(len(recent) - 1):
+    for i in range(len(recent) - 2):
         num = recent[i]
-        next_num = recent[i+1]
+        next1 = recent[i+1]
+        next2 = recent[i+2]
         
-        if num == 0 or next_num == 0: continue
+        if num == 0 or next1 == 0 or next2 == 0: continue
         
-        neighbors = get_wheel_neighbors(num)
-        
-        if next_num == num or next_num in neighbors:
-            tracker[num] = 0
+        # التحقق من أن اللفتين التاليتين من نفس الحجم
+        if is_high(next1) and is_high(next2):
+            pair_type = "كبير"
+        elif is_low(next1) and is_low(next2):
+            pair_type = "صغير"
         else:
-            tracker[num] += 1
+            continue
+            
+        # إذا كان الرقم يطابق نفس النوع، نزيد العداد
+        state = tracker[num]
+        if state["type"] == pair_type:
+            state["count"] += 1
+        else:
+            state["type"] = pair_type
+            state["count"] = 1
 
-    lines = ["🎯 <b>الأرقام التي تهرب من جيرانها (7 إلى 10 مرات):</b>"]
+    lines = ["🎯 <b>الأرقام التي يتبعها لفتين من نفس الحجم (تكررت مرتين في آخر 250 لفة):</b>"]
     has_data = False
 
     for num in sorted(tracker.keys()):
-        count = tracker[num]
-        # الشرط الجديد: من 7 إلى 10
-        if 7 <= count <= 10:
+        state = tracker[num]
+        # الشرط: مرتين (إذا زاد عن مرتين لا يظهر)
+        if state["count"] == 2:
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): لم يعد هو أو جاره <b>{count}</b> مرات.")
+            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): تكرر <b>{state['type']}</b> في <b>مرتين</b>.")
 
     if not has_data:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
@@ -337,9 +342,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يرسل 5 تقارير: (القوة، التنبيه، اللون، الحجم، الهروب من الجيران).\n"
-        f"• الهروب من الجيران من 7 إلى 10 مرات.\n"
-        f"• يمسح العداد إذا طاح الرقم أو جاره مباشرة.\n\n"
+        f"• يرسل 5 تقارير: (القوة، التنبيه، اللون، الحجم، لفتين من نفس الحجم).\n"
+        f"• يعرض الأرقام التي تبعها لفتين من نفس الحجم وتكررت مرتين.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -394,8 +398,8 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     # 4. سلاسل الحجم
     send(chat_id, analyze_interrupted_streak(history, 'size'))
 
-    # 5. الهروب من الجيران (7 إلى 10)
-    send(chat_id, analyze_wheel_neighbors_escape(history))
+    # 5. لفتين من نفس الحجم بعد الرقم (المعدل)
+    send(chat_id, analyze_same_size_pairs(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
