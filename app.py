@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V314 (Added Same-Color Pairs 3-5, Keep All Old Sections)."""
+"""Roulette bot — V315 (Color Pairs 2-5, Size Pairs 3-5)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V314"
+BOT_VERSION = "V315"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -223,10 +223,6 @@ def analyze_interrupted_streak(history: list[int], mode: str) -> str:
     return "\n".join(lines)
 
 def analyze_pairs_streak(history: list[int], mode: str) -> str:
-    """
-    يحلل اللفتين المتتاليتين من نفس النوع (حجم أو لون).
-    يعرض الأرقام التي تكرر معها هذا السيناريو من 3 إلى 5 مرات.
-    """
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
@@ -266,12 +262,14 @@ def analyze_pairs_streak(history: list[int], mode: str) -> str:
             state["count"] = 1
 
     title = "لفتين كبير/صغير" if mode == 'size' else "لفتين لون"
-    lines = [f"🎯 <b>الأرقام التي يتبعها {title} (3 إلى 5 مرات):</b>"]
+    lines = [f"🎯 <b>الأرقام التي يتبعها {title}:</b>"]
     has_data = False
 
     for num in sorted(tracker.keys()):
         state = tracker[num]
-        if 3 <= state["count"] <= 5:
+        
+        # التعديل هنا: اللون من 2 إلى 5، الحجم من 3 إلى 5
+        if (mode == 'color' and 2 <= state["count"] <= 5) or (mode == 'size' and 3 <= state["count"] <= 5):
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
             lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): تكرر <b>{state['type']}</b> في <b>{state['count']}</b> مرات.")
@@ -355,7 +353,7 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يرسل 6 تقارير: (القوة، التنبيه، اللون، الحجم، لفتين حجم، لفتين لون).\n"
-        f"• يعرض لفتين الحجم واللون من 3 إلى 5 مرات.\n\n"
+        f"• لفتين اللون من 2 إلى 5 مرات، ولفتين الحجم من 3 إلى 5 مرات.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -410,10 +408,10 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     # 4. سلاسل الحجم (الأرقام)
     send(chat_id, analyze_interrupted_streak(history, 'size'))
 
-    # 5. لفتين كبير/صغير (الأرقام)
+    # 5. لفتين كبير/صغير (من 3 إلى 5)
     send(chat_id, analyze_pairs_streak(history, 'size'))
 
-    # 6. لفتين لون (الأرقام) - المربع الجديد
+    # 6. لفتين لون (من 2 إلى 5)
     send(chat_id, analyze_pairs_streak(history, 'color'))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
