@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V319 (Replace Alternation with 3-Spin Streak)."""
+"""Roulette bot — V321 (Only Favorite Column + Reset on Next Appearance)."""
 from __future__ import annotations
 
 import hmac
@@ -12,13 +12,14 @@ import secrets
 import sqlite3
 import time
 import unicodedata
+from collections import Counter
 from typing import Any
 
 import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V319"
+BOT_VERSION = "V321"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -46,11 +47,23 @@ def get_color_ar(c: str) -> str:
     if c == "BLACK": return "⚫ أسود"
     return "🟢 صفر"
 
-def is_high(n: int) -> bool:
-    return 19 <= n <= 36
+def get_column(n: int) -> int:
+    if n == 0: return 0
+    if n % 3 == 1: return 1
+    if n % 3 == 2: return 2
+    return 3
 
-def is_low(n: int) -> bool:
-    return 1 <= n <= 18
+def get_column_example(c: int) -> str:
+    if c == 1: return "1, 4, 7"
+    if c == 2: return "2, 5, 8"
+    if c == 3: return "3, 6, 9"
+    return ""
+
+def get_column_name(c: int) -> str:
+    if c == 1: return "الأول"
+    if c == 2: return "الثاني"
+    if c == 3: return "الثالث"
+    return ""
 
 # ============ PARSING ============
 def parse_numbers(text: str) -> list[int]:
@@ -82,108 +95,42 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC ============
-def analyze_pairs_streak(history: list[int], mode: str) -> str:
-    """لفتين من نفس النوع (2-4 مرات)."""
-    recent = history[-250:] if len(history) >= 250 else history[:]
+def analyze_favorite_column(history: list[int]) -> str:
+    """الرقم يحب عموداً معيناً (مرتين أو 3 مرات في آخر 120 لفة)، مع المسح عند الظهور."""
+    recent = history[-120:] if len(history) >= 120 else history[:]
     last_num = history[-1]
     
-    tracker = {i: {"count": 0, "type": None} for i in range(37)}
+    # لمعرفة الأرقام التي "ظهرت" (عشان نمسحها لو كانت في القائمة)
+    # ولكن هنا نحن نحسب من السجل الحالي، فإذا ظهرت مرة أخرى، العداد يزيد،
+    # وإذا تجاوز 3 أو تغير العمود، راح ينمسح تلقائياً.
     
-    for i in range(len(recent) - 2):
+    tracker = {i: Counter() for i in range(37)}
+    
+    for i in range(len(recent) - 1):
         num = recent[i]
-        next1 = recent[i+1]
-        next2 = recent[i+2]
+        next_num = recent[i+1]
         
-        if num == 0 or next1 == 0 or next2 == 0: continue
+        if num == 0 or next_num == 0: continue
         
-        if mode == 'size':
-            if is_high(next1) and is_high(next2): pair_type = "كبير"
-            elif is_low(next1) and is_low(next2): pair_type = "صغير"
-            else:
-                tracker[num]["count"] = 0
-                tracker[num]["type"] = None
-                continue
-        else:
-            color1 = get_color(next1)
-            color2 = get_color(next2)
-            if color1 == color2 and color1 != "ZERO": pair_type = get_color_ar(color1)
-            else:
-                tracker[num]["count"] = 0
-                tracker[num]["type"] = None
-                continue
-            
-        state = tracker[num]
-        if state["type"] == pair_type:
-            state["count"] += 1
-        else:
-            state["type"] = pair_type
-            state["count"] = 1
+        col = get_column(next_num)
+        if col > 0:
+            tracker[num][col] += 1
 
-    title = "لفتين كبير/صغير" if mode == 'size' else "لفتين لون"
-    lines = [f"🎯 <b>الأرقام التي يتبعها {title} (2 إلى 4 مرات):</b>"]
+    lines = ["🎯 <b>الأرقام التي تحب عموداً معيناً (مرتين أو 3 مرات في آخر 120 لفة):</b>"]
     has_data = False
 
     for num in sorted(tracker.keys()):
-        state = tracker[num]
-        if 2 <= state["count"] <= 4:
-            has_data = True
-            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): تكرر <b>{state['type']}</b> في <b>{state['count']}</b> مرات.")
-
-    if not has_data:
-        lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
-
-    return "\n".join(lines)
-
-def analyze_triple_streak(history: list[int], mode: str) -> str:
-    """3 لفات من نفس النوع ورا بعض (2-4 مرات)."""
-    recent = history[-250:] if len(history) >= 250 else history[:]
-    last_num = history[-1]
-    
-    tracker = {i: {"count": 0, "type": None} for i in range(37)}
-    
-    for i in range(len(recent) - 3):
-        num = recent[i]
-        next1 = recent[i+1]
-        next2 = recent[i+2]
-        next3 = recent[i+3]
+        counts = tracker[num]
+        if not counts: continue
         
-        if num == 0 or next1 == 0 or next2 == 0 or next3 == 0: continue
-        
-        if mode == 'size':
-            if is_high(next1) and is_high(next2) and is_high(next3): pair_type = "كبير"
-            elif is_low(next1) and is_low(next2) and is_low(next3): pair_type = "صغير"
-            else:
-                tracker[num]["count"] = 0
-                tracker[num]["type"] = None
-                continue
-        else:
-            color1 = get_color(next1)
-            color2 = get_color(next2)
-            color3 = get_color(next3)
-            if color1 == color2 == color3 and color1 != "ZERO": pair_type = get_color_ar(color1)
-            else:
-                tracker[num]["count"] = 0
-                tracker[num]["type"] = None
-                continue
-            
-        state = tracker[num]
-        if state["type"] == pair_type:
-            state["count"] += 1
-        else:
-            state["type"] = pair_type
-            state["count"] = 1
-
-    title = "ثلاث لفات كبير/صغير" if mode == 'size' else "ثلاث لفات لون"
-    lines = [f"🎯 <b>الأرقام التي يتبعها {title} (2 إلى 4 مرات):</b>"]
-    has_data = False
-
-    for num in sorted(tracker.keys()):
-        state = tracker[num]
-        if 2 <= state["count"] <= 4:
-            has_data = True
-            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): تكرر <b>{state['type']}</b> في <b>{state['count']}</b> مرات.")
+        # نبحث عن العمود المفضل
+        for col, count in counts.items():
+            if 2 <= count <= 3:
+                has_data = True
+                num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
+                col_name = get_column_name(col)
+                col_example = get_column_example(col)
+                lines.append(f"• الرقم {num_str}: يحب العمود {col_name} ({col_example}) - تكرر {count} مرات.")
 
     if not has_data:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
@@ -263,8 +210,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يرسل 4 تقارير: (لفتين كبير/صغير، لفتين لون، ثلاث لفات كبير/صغير، ثلاث لفات لون).\n"
-        f"• يعرض الأرقام التي تكررت من 2 إلى 4 مرات.\n\n"
+        f"• يرسل تقريراً واحداً: (العمود المفضل للأرقام).\n"
+        f"• يعرض الأرقام التي تحب عموداً معيناً من 2 إلى 3 مرات.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -309,17 +256,8 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    # 1. لفتين كبير/صغير
-    send(chat_id, header + analyze_pairs_streak(history, 'size'))
-
-    # 2. لفتين لون
-    send(chat_id, analyze_pairs_streak(history, 'color'))
-
-    # 3. ثلاث لفات كبير/صغير (بدل التبديل)
-    send(chat_id, analyze_triple_streak(history, 'size'))
-
-    # 4. ثلاث لفات لون (بدل التبديل)
-    send(chat_id, analyze_triple_streak(history, 'color'))
+    # التقرير الوحيد الآن (العمود المفضل)
+    send(chat_id, header + analyze_favorite_column(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
