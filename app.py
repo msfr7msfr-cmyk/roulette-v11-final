@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V321 (Only Favorite Column + Reset on Next Appearance)."""
+"""Roulette bot — V322 (Only Favorite Column: 2, 4, or 5 times)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V321"
+BOT_VERSION = "V322"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -96,13 +96,9 @@ def parse_numbers(text: str) -> list[int]:
 
 # ============ CORE LOGIC ============
 def analyze_favorite_column(history: list[int]) -> str:
-    """الرقم يحب عموداً معيناً (مرتين أو 3 مرات في آخر 120 لفة)، مع المسح عند الظهور."""
+    """الرقم يحب عموداً معيناً (2 أو 4 أو 5 مرات في آخر 120 لفة)."""
     recent = history[-120:] if len(history) >= 120 else history[:]
     last_num = history[-1]
-    
-    # لمعرفة الأرقام التي "ظهرت" (عشان نمسحها لو كانت في القائمة)
-    # ولكن هنا نحن نحسب من السجل الحالي، فإذا ظهرت مرة أخرى، العداد يزيد،
-    # وإذا تجاوز 3 أو تغير العمود، راح ينمسح تلقائياً.
     
     tracker = {i: Counter() for i in range(37)}
     
@@ -116,16 +112,16 @@ def analyze_favorite_column(history: list[int]) -> str:
         if col > 0:
             tracker[num][col] += 1
 
-    lines = ["🎯 <b>الأرقام التي تحب عموداً معيناً (مرتين أو 3 مرات في آخر 120 لفة):</b>"]
+    lines = ["🎯 <b>الأرقام التي تحب عموداً معيناً (مرتين، 4 أو 5 مرات في آخر 120 لفة):</b>"]
     has_data = False
 
     for num in sorted(tracker.keys()):
         counts = tracker[num]
         if not counts: continue
         
-        # نبحث عن العمود المفضل
         for col, count in counts.items():
-            if 2 <= count <= 3:
+            # الشرط الجديد: 2 أو 4 أو 5
+            if count in (2, 4, 5):
                 has_data = True
                 num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
                 col_name = get_column_name(col)
@@ -211,7 +207,7 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يرسل تقريراً واحداً: (العمود المفضل للأرقام).\n"
-        f"• يعرض الأرقام التي تحب عموداً معيناً من 2 إلى 3 مرات.\n\n"
+        f"• يعرض الأرقام التي تحب عموداً معيناً (2، 4، أو 5 مرات).\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
