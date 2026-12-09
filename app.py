@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V325 (Only 1x Favorite Column in 100 Spins)."""
+"""Roulette bot — V326 (Favorite Column + Favorite Dozen 1x in 100 Spins)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V325"
+BOT_VERSION = "V326"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -63,6 +63,24 @@ def get_column_example(c: int) -> str:
     if c == 1: return "1, 4, 7"
     if c == 2: return "2, 5, 8"
     if c == 3: return "3, 6, 9"
+    return ""
+
+def get_dozen(n: int) -> int:
+    if 1 <= n <= 12: return 1
+    if 13 <= n <= 24: return 2
+    if 25 <= n <= 36: return 3
+    return 0
+
+def get_dozen_name(d: int) -> str:
+    if d == 1: return "الأول"
+    if d == 2: return "الثاني"
+    if d == 3: return "الثالث"
+    return ""
+
+def get_dozen_example(d: int) -> str:
+    if d == 1: return "1-12"
+    if d == 2: return "13-24"
+    if d == 3: return "25-36"
     return ""
 
 # ============ PARSING ============
@@ -119,16 +137,52 @@ def analyze_favorite_column(history: list[int]) -> str:
         counts = tracker[num]
         if not counts: continue
         
-        # نحدد العمود المفضل (الأكثر تكراراً)
         best_col, max_count = counts.most_common(1)[0]
         
-        # الشرط: مرة واحدة فقط
         if max_count == 1:
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
             col_name = get_column_name(best_col)
             col_example = get_column_example(best_col)
             lines.append(f"• الرقم {num_str}: يحب العمود {col_name} ({col_example}) - مرة واحدة.")
+
+    if not has_data:
+        lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
+
+    return "\n".join(lines)
+
+def analyze_favorite_dozen(history: list[int]) -> str:
+    """الرقم يحب مربعاً معيناً (مرة واحدة فقط في آخر 100 لفة)."""
+    recent = history[-100:] if len(history) >= 100 else history[:]
+    last_num = history[-1]
+    
+    tracker = {i: Counter() for i in range(37)}
+    
+    for i in range(len(recent) - 1):
+        num = recent[i]
+        next_num = recent[i+1]
+        
+        if num == 0 or next_num == 0: continue
+        
+        doz = get_dozen(next_num)
+        if doz > 0:
+            tracker[num][doz] += 1
+
+    lines = ["🎯 <b>الأرقام التي تحب مربعاً معيناً (مرة واحدة فقط في آخر 100 لفة):</b>"]
+    has_data = False
+
+    for num in sorted(tracker.keys()):
+        counts = tracker[num]
+        if not counts: continue
+        
+        best_doz, max_count = counts.most_common(1)[0]
+        
+        if max_count == 1:
+            has_data = True
+            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
+            doz_name = get_dozen_name(best_doz)
+            doz_example = get_dozen_example(best_doz)
+            lines.append(f"• الرقم {num_str}: يحب المربع {doz_name} ({doz_example}) - مرة واحدة.")
 
     if not has_data:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
@@ -208,8 +262,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يرسل تقريراً واحداً: (العمود المفضل للأرقام).\n"
-        f"• يعرض الأرقام التي ذهبت للعمود المفضل مرة واحدة فقط.\n\n"
+        f"• يرسل تقريرين: (العمود المفضل، المربع المفضل).\n"
+        f"• يعرض الأرقام التي تكررت مرة واحدة فقط.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -254,8 +308,11 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    # التقرير الوحيد
+    # 1. العمود المفضل
     send(chat_id, header + analyze_favorite_column(history))
+
+    # 2. المربع المفضل (الجديد)
+    send(chat_id, analyze_favorite_dozen(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
