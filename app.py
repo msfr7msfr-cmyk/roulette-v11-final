@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V323 (Favorite Column: Reset ONLY if different column)."""
+"""Roulette bot — V324 (Added: Same Color 2x & Same Size 2x, Plus Favorite Column)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V323"
+BOT_VERSION = "V324"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -65,6 +65,12 @@ def get_column_name(c: int) -> str:
     if c == 3: return "الثالث"
     return ""
 
+def is_high(n: int) -> bool:
+    return 19 <= n <= 36
+
+def is_low(n: int) -> bool:
+    return 1 <= n <= 18
+
 # ============ PARSING ============
 def parse_numbers(text: str) -> list[int]:
     normalized = "".join(
@@ -100,32 +106,26 @@ def analyze_favorite_column(history: list[int]) -> str:
     recent = history[-150:] if len(history) >= 150 else history[:]
     last_num = history[-1]
     
-    # tracker[num] = {"column": col_id, "count": count, "is_confirmed": bool}
     tracker = {i: {"col": None, "count": 0} for i in range(37)}
     
     for i in range(len(recent) - 1):
         num = recent[i]
         next_num = recent[i+1]
-        
         if num == 0 or next_num == 0: continue
-        
         col = get_column(next_num)
         if col == 0: continue
         
         state = tracker[num]
-        
-        # إذا كان الرقم لا يتبع عموداً بعد، أو جاء نفس العمود، نزيد العداد
         if state["col"] == col:
             state["count"] += 1
         elif state["col"] is None:
             state["col"] = col
             state["count"] = 1
         else:
-            # جاء عمود مختلف! نمسح العداد ونبدأ من 1 بالعمود الجديد
             state["col"] = col
             state["count"] = 1
 
-    lines = ["🎯 <b>الأرقام التي تحب عموداً معيناً (مرتين فقط في آخر 150 لفة):</b>"]
+    lines = ["🎯 <b>الأرقام التي تحب عموداً معيناً (مرتين فقط):</b>"]
     has_data = False
 
     for num in sorted(tracker.keys()):
@@ -139,7 +139,94 @@ def analyze_favorite_column(history: list[int]) -> str:
 
     if not has_data:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
+    return "\n".join(lines)
 
+def analyze_same_color(history: list[int]) -> str:
+    """الرقم يتبعه لونين متتاليين متشابهين (مرتين فقط في آخر 250 لفة)."""
+    recent = history[-250:] if len(history) >= 250 else history[:]
+    last_num = history[-1]
+    
+    tracker = {i: {"color": None, "count": 0} for i in range(37)}
+    
+    for i in range(len(recent) - 2):
+        num = recent[i]
+        next1 = recent[i+1]
+        next2 = recent[i+2]
+        
+        if num == 0 or next1 == 0 or next2 == 0: continue
+        
+        c1 = get_color(next1)
+        c2 = get_color(next2)
+        
+        if c1 == c2 and c1 != "ZERO":
+            state = tracker[num]
+            if state["color"] == c1:
+                state["count"] += 1
+            else:
+                state["color"] = c1
+                state["count"] = 1
+        else:
+            tracker[num]["color"] = None
+            tracker[num]["count"] = 0
+
+    lines = ["🎯 <b>الأرقام التي يتبعها لونين متشابهين (مرتين فقط):</b>"]
+    has_data = False
+
+    for num in sorted(tracker.keys()):
+        state = tracker[num]
+        if state["count"] == 2:
+            has_data = True
+            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
+            color_ar = get_color_ar(state["color"])
+            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): تكرر {color_ar} في مرتين.")
+
+    if not has_data:
+        lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
+    return "\n".join(lines)
+
+def analyze_same_size(history: list[int]) -> str:
+    """الرقم يتبعه حجمين متتاليين متشابهين (مرتين فقط في آخر 250 لفة)."""
+    recent = history[-250:] if len(history) >= 250 else history[:]
+    last_num = history[-1]
+    
+    tracker = {i: {"size": None, "count": 0} for i in range(37)}
+    
+    for i in range(len(recent) - 2):
+        num = recent[i]
+        next1 = recent[i+1]
+        next2 = recent[i+2]
+        
+        if num == 0 or next1 == 0 or next2 == 0: continue
+        
+        if is_high(next1) and is_high(next2):
+            size_type = "كبير"
+        elif is_low(next1) and is_low(next2):
+            size_type = "صغير"
+        else:
+            tracker[num]["size"] = None
+            tracker[num]["count"] = 0
+            continue
+            
+        state = tracker[num]
+        if state["size"] == size_type:
+            state["count"] += 1
+        else:
+            state["size"] = size_type
+            state["count"] = 1
+
+    lines = ["🎯 <b>الأرقام التي يتبعها حجمين متشابهين (مرتين فقط):</b>"]
+    has_data = False
+
+    for num in sorted(tracker.keys()):
+        state = tracker[num]
+        if state["count"] == 2:
+            has_data = True
+            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
+            size_ar = "كبير 🔺" if state["size"] == "كبير" else "صغير 🔻"
+            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): تكرر {size_ar} في مرتين.")
+
+    if not has_data:
+        lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
     return "\n".join(lines)
 
 # ============ DATABASE ============
@@ -215,9 +302,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يرسل تقريراً واحداً: (العمود المفضل للأرقام).\n"
-        f"• يعرض الأرقام التي تكرر ذهابها لنفس العمود مرتين فقط.\n"
-        f"• إذا ذهب الرقم لعمود مختلف، يبدأ العد من جديد.\n\n"
+        f"• يرسل 3 تقارير: (العمود المفضل، لونين متشابهين، حجمين متشابهين).\n"
+        f"• يعرض الأرقام التي تكررت مرتين فقط.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -262,8 +348,14 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    # التقرير الوحيد
+    # 1. العمود المفضل
     send(chat_id, header + analyze_favorite_column(history))
+
+    # 2. لونين متشابهين
+    send(chat_id, analyze_same_color(history))
+
+    # 3. حجمين متشابهين
+    send(chat_id, analyze_same_size(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
