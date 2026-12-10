@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V329 (All-in-One: Column + Size + Color 1 to 3 times)."""
+"""Roulette bot — V330 (Strongest Column: Lovers vs Haters in 150 Spins)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V329"
+BOT_VERSION = "V330"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -65,12 +65,6 @@ def get_column_example(c: int) -> str:
     if c == 3: return "3, 6, 9"
     return ""
 
-def is_high(n: int) -> bool:
-    return 19 <= n <= 36
-
-def is_low(n: int) -> bool:
-    return 1 <= n <= 18
-
 # ============ PARSING ============
 def parse_numbers(text: str) -> list[int]:
     normalized = "".join(
@@ -101,56 +95,74 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC ============
-def analyze_all_in_one(history: list[int]) -> str:
-    """يجمع العمود والحجم واللون معاً (من 1 إلى 3 مرات في آخر 150 لفة)."""
+def analyze_strongest_column_lovers_haters(history: list[int]) -> str:
+    """يحدد العمود الأقوى، ويقسم الأرقام إلى محبين وكارهين له."""
     recent = history[-150:] if len(history) >= 150 else history[:]
     last_num = history[-1]
     
-    tracker = {i: {"col": Counter(), "size": Counter(), "color": Counter()} for i in range(37)}
+    # 1. تحديد العمود الأقوى
+    col_counter = Counter()
+    for num in recent:
+        if num == 0: continue
+        col = get_column(num)
+        if col > 0: col_counter[col] += 1
+        
+    if not col_counter:
+        return "❌ لا توجد بيانات كافية."
+        
+    top_col, top_count = col_counter.most_common(1)[0]
+    col_name = get_column_name(top_col)
+    col_example = get_column_example(top_col)
+    
+    # 2. تحليل الأرقام (من يحب العمود ومن يكرهه)
+    lovers = []
+    haters = []
+    
+    # tracker[num][col] = count
+    tracker = {i: Counter() for i in range(37)}
     
     for i in range(len(recent) - 1):
         num = recent[i]
         next_num = recent[i+1]
         
         if num == 0 or next_num == 0: continue
-        
         col = get_column(next_num)
-        if col > 0: tracker[num]["col"][col] += 1
-        
-        if is_high(next_num): tracker[num]["size"]["كبير"] += 1
-        elif is_low(next_num): tracker[num]["size"]["صغير"] += 1
-        
-        color = get_color(next_num)
-        if color != "ZERO": tracker[num]["color"][color] += 1
+        if col > 0:
+            tracker[num][col] += 1
 
-    lines = ["🎯 <b>الأرقام المتكاملة (عمود + حجم + لون) من 1 إلى 3 مرات:</b>"]
-    has_data = False
-
-    for num in sorted(tracker.keys()):
-        col_counts = tracker[num]["col"]
-        size_counts = tracker[num]["size"]
-        color_counts = tracker[num]["color"]
+    for num in range(37):
+        if num == 0: continue
+        counts = tracker[num]
+        if not counts: continue
         
-        if not col_counts or not size_counts or not color_counts:
-            continue
+        # عدد المرات التي ذهب فيها للعمود الأقوى
+        love_count = counts.get(top_col, 0)
+        
+        # عدد المرات التي ذهب فيها لأي عمود آخر
+        hate_count = sum(c for col, c in counts.items() if col != top_col)
+        
+        if love_count > 0:
+            num_str = f"🟢 <b>{num}</b>" if num == last_num else f"<b>{num}</b>"
+            lovers.append(f"{num_str} (مرات: {love_count})")
             
-        best_col, col_max = col_counts.most_common(1)[0]
-        best_size, size_max = size_counts.most_common(1)[0]
-        best_color, color_max = color_counts.most_common(1)[0]
-        
-        # الشرط الجديد: من 1 إلى 3 مرات
-        if 1 <= col_max <= 3 and 1 <= size_max <= 3 and 1 <= color_max <= 3:
-            has_data = True
-            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            col_name = get_column_name(best_col)
-            col_example = get_column_example(best_col)
-            size_ar = "كبير 🔺" if best_size == "كبير" else "صغير 🔻"
-            color_ar = get_color_ar(best_color)
-            
-            lines.append(f"• الرقم {num_str}: يحب العمود {col_name} ({col_example})، ويحب {size_ar}، ويحب {color_ar}.")
+        if hate_count > 0:
+            num_str = f"🟢 <b>{num}</b>" if num == last_num else f"<b>{num}</b>"
+            haters.append(f"{num_str} (مرات: {hate_count})")
 
-    if not has_data:
-        lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
+    # 3. بناء التقرير
+    lines = [f"🔥 <b>العمود الأقوى: {col_name} ({col_example}) - طاح {top_count} مرة</b>\n"]
+    
+    lines.append("💚 <b>الأرقام التي تحب العمود القوي (إذا طاح أحدها، العب على العمود):</b>")
+    if lovers:
+        lines.append("، ".join(lovers))
+    else:
+        lines.append("❌ لا يوجد.")
+        
+    lines.append("\n💔 <b>الأرقام التي لا تحب العمود القوي (إذا طاح أحدها، ابتعد عن العمود):</b>")
+    if haters:
+        lines.append("، ".join(haters))
+    else:
+        lines.append("❌ لا يوجد.")
 
     return "\n".join(lines)
 
@@ -227,8 +239,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يرسل تقريراً واحداً: (رقم يحب عمود + حجم + لون).\n"
-        f"• يعرض الأرقام التي تحققت فيها الشروط من 1 إلى 3 مرات.\n\n"
+        f"• يحدد العمود الأقوى في آخر 150 لفة.\n"
+        f"• يعرض الأرقام التي تحب العمود، والأرقام التي تكرهه.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -273,7 +285,8 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    send(chat_id, header + analyze_all_in_one(history))
+    # التقرير الوحيد
+    send(chat_id, header + analyze_strongest_column_lovers_haters(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
