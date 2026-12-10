@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V327 (Favorite Column + Favorite Size 1x)."""
+"""Roulette bot — V328 (All-in-One: Column + Size + Color in 150 Spins)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V327"
+BOT_VERSION = "V328"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -101,75 +101,56 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC ============
-def analyze_favorite_column(history: list[int]) -> str:
-    recent = history[-100:] if len(history) >= 100 else history[:]
+def analyze_all_in_one(history: list[int]) -> str:
+    """يجمع العمود والحجم واللون معاً (مرة واحدة فقط في آخر 150 لفة)."""
+    recent = history[-150:] if len(history) >= 150 else history[:]
     last_num = history[-1]
     
-    tracker = {i: Counter() for i in range(37)}
+    # لكل رقم: تخزين التفضيلات
+    tracker = {i: {"col": Counter(), "size": Counter(), "color": Counter()} for i in range(37)}
     
     for i in range(len(recent) - 1):
         num = recent[i]
         next_num = recent[i+1]
         
         if num == 0 or next_num == 0: continue
+        
         col = get_column(next_num)
-        if col > 0:
-            tracker[num][col] += 1
+        if col > 0: tracker[num]["col"][col] += 1
+        
+        if is_high(next_num): tracker[num]["size"]["كبير"] += 1
+        elif is_low(next_num): tracker[num]["size"]["صغير"] += 1
+        
+        color = get_color(next_num)
+        if color != "ZERO": tracker[num]["color"][color] += 1
 
-    lines = ["🎯 <b>الأرقام التي تحب عموداً معيناً (مرة واحدة فقط في آخر 100 لفة):</b>"]
+    lines = ["🎯 <b>الأرقام المتكاملة (عمود + حجم + لون) مرة واحدة في آخر 150 لفة:</b>"]
     has_data = False
 
     for num in sorted(tracker.keys()):
-        counts = tracker[num]
-        if not counts: continue
+        # التحقق من أن الرقم لديه تفضيلات في الثلاثة
+        col_counts = tracker[num]["col"]
+        size_counts = tracker[num]["size"]
+        color_counts = tracker[num]["color"]
         
-        best_col, max_count = counts.most_common(1)[0]
+        if not col_counts or not size_counts or not color_counts:
+            continue
+            
+        # نأخذ التفضيل الأول (الأكثر تكراراً) لكل فئة
+        best_col, col_max = col_counts.most_common(1)[0]
+        best_size, size_max = size_counts.most_common(1)[0]
+        best_color, color_max = color_counts.most_common(1)[0]
         
-        if max_count == 1:
+        # الشرط: مرة واحدة فقط (max_count == 1) للثلاثة معاً
+        if col_max == 1 and size_max == 1 and color_max == 1:
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
             col_name = get_column_name(best_col)
             col_example = get_column_example(best_col)
-            lines.append(f"• الرقم {num_str}: يحب العمود {col_name} ({col_example}) - مرة واحدة.")
-
-    if not has_data:
-        lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
-
-    return "\n".join(lines)
-
-def analyze_favorite_size(history: list[int]) -> str:
-    """الرقم يحب حجماً معيناً (كبير/صغير) مرة واحدة فقط في آخر 100 لفة."""
-    recent = history[-100:] if len(history) >= 100 else history[:]
-    last_num = history[-1]
-    
-    tracker = {i: Counter() for i in range(37)}
-    
-    for i in range(len(recent) - 1):
-        num = recent[i]
-        next_num = recent[i+1]
-        
-        if num == 0 or next_num == 0: continue
-        
-        if is_high(next_num): size_type = "كبير"
-        elif is_low(next_num): size_type = "صغير"
-        else: continue
-        
-        tracker[num][size_type] += 1
-
-    lines = ["🎯 <b>الأرقام التي تحب حجماً معيناً (مرة واحدة فقط في آخر 100 لفة):</b>"]
-    has_data = False
-
-    for num in sorted(tracker.keys()):
-        counts = tracker[num]
-        if not counts: continue
-        
-        best_size, max_count = counts.most_common(1)[0]
-        
-        if max_count == 1:
-            has_data = True
-            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
             size_ar = "كبير 🔺" if best_size == "كبير" else "صغير 🔻"
-            lines.append(f"• الرقم {num_str}: يحب {size_ar} - مرة واحدة.")
+            color_ar = get_color_ar(best_color)
+            
+            lines.append(f"• الرقم {num_str}: يحب العمود {col_name} ({col_example})، ويحب {size_ar}، ويحب {color_ar}.")
 
     if not has_data:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
@@ -249,8 +230,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يرسل تقريرين: (العمود المفضل، الحجم المفضل).\n"
-        f"• يعرض الأرقام التي تكررت مرة واحدة فقط.\n\n"
+        f"• يرسل تقريراً واحداً: (رقم يحب عمود + حجم + لون).\n"
+        f"• يعرض الأرقام التي تحققت فيها الشروط الثلاثة مرة واحدة فقط.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -295,11 +276,8 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    # 1. العمود المفضل
-    send(chat_id, header + analyze_favorite_column(history))
-
-    # 2. الحجم المفضل (بدل المربع)
-    send(chat_id, analyze_favorite_size(history))
+    # التقرير الوحيد
+    send(chat_id, header + analyze_all_in_one(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
