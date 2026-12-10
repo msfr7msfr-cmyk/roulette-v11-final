@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V328 (All-in-One: Column + Size + Color in 150 Spins)."""
+"""Roulette bot — V329 (All-in-One: Column + Size + Color 1 to 3 times)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V328"
+BOT_VERSION = "V329"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -102,11 +102,10 @@ def parse_numbers(text: str) -> list[int]:
 
 # ============ CORE LOGIC ============
 def analyze_all_in_one(history: list[int]) -> str:
-    """يجمع العمود والحجم واللون معاً (مرة واحدة فقط في آخر 150 لفة)."""
+    """يجمع العمود والحجم واللون معاً (من 1 إلى 3 مرات في آخر 150 لفة)."""
     recent = history[-150:] if len(history) >= 150 else history[:]
     last_num = history[-1]
     
-    # لكل رقم: تخزين التفضيلات
     tracker = {i: {"col": Counter(), "size": Counter(), "color": Counter()} for i in range(37)}
     
     for i in range(len(recent) - 1):
@@ -124,11 +123,10 @@ def analyze_all_in_one(history: list[int]) -> str:
         color = get_color(next_num)
         if color != "ZERO": tracker[num]["color"][color] += 1
 
-    lines = ["🎯 <b>الأرقام المتكاملة (عمود + حجم + لون) مرة واحدة في آخر 150 لفة:</b>"]
+    lines = ["🎯 <b>الأرقام المتكاملة (عمود + حجم + لون) من 1 إلى 3 مرات:</b>"]
     has_data = False
 
     for num in sorted(tracker.keys()):
-        # التحقق من أن الرقم لديه تفضيلات في الثلاثة
         col_counts = tracker[num]["col"]
         size_counts = tracker[num]["size"]
         color_counts = tracker[num]["color"]
@@ -136,13 +134,12 @@ def analyze_all_in_one(history: list[int]) -> str:
         if not col_counts or not size_counts or not color_counts:
             continue
             
-        # نأخذ التفضيل الأول (الأكثر تكراراً) لكل فئة
         best_col, col_max = col_counts.most_common(1)[0]
         best_size, size_max = size_counts.most_common(1)[0]
         best_color, color_max = color_counts.most_common(1)[0]
         
-        # الشرط: مرة واحدة فقط (max_count == 1) للثلاثة معاً
-        if col_max == 1 and size_max == 1 and color_max == 1:
+        # الشرط الجديد: من 1 إلى 3 مرات
+        if 1 <= col_max <= 3 and 1 <= size_max <= 3 and 1 <= color_max <= 3:
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
             col_name = get_column_name(best_col)
@@ -231,7 +228,7 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يرسل تقريراً واحداً: (رقم يحب عمود + حجم + لون).\n"
-        f"• يعرض الأرقام التي تحققت فيها الشروط الثلاثة مرة واحدة فقط.\n\n"
+        f"• يعرض الأرقام التي تحققت فيها الشروط من 1 إلى 3 مرات.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -276,7 +273,6 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    # التقرير الوحيد
     send(chat_id, header + analyze_all_in_one(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
