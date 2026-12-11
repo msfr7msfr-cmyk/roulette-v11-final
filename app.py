@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V332 (Escape from Weakest Column, Exactly 2 times)."""
+"""Roulette bot — V333 (Escape Weakest Column: 2 Times, Reset on Weak)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V332"
+BOT_VERSION = "V333"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -96,6 +96,7 @@ def parse_numbers(text: str) -> list[int]:
 
 # ============ CORE LOGIC ============
 def analyze_escape(history: list[int]) -> str:
+    """يعرض الأرقام التي هربت من العمود الأضعف مرتين."""
     recent = history[-150:] if len(history) >= 150 else history[:]
     last_num = history[-1]
     
@@ -109,13 +110,12 @@ def analyze_escape(history: list[int]) -> str:
     if not col_counter:
         return "❌ لا توجد بيانات كافية."
 
-    # نحدد الأضعف (الأقل)
     weak_col = col_counter.most_common()[-1][0]
     weak_name = get_column_name(weak_col)
     weak_example = get_column_example(weak_col)
 
     # 2. تحليل الأرقام (الهروب)
-    tracker = {i: {"count": 0, "is_broken": False} for i in range(37)}
+    tracker = {i: 0 for i in range(37)}
     
     for i in range(len(recent) - 1):
         num = recent[i]
@@ -125,22 +125,17 @@ def analyze_escape(history: list[int]) -> str:
         col = get_column(next_num)
         if col == 0: continue
         
-        state = tracker[num]
-        
         if col == weak_col:
-            # إذا ذهب للعمود الأضعف، نمسح العداد
-            state["count"] = 0
+            tracker[num] = 0
         else:
-            # إذا ذهب لأحد العمودين الأقويين، نزيد العداد
-            state["count"] += 1
+            tracker[num] += 1
 
     lines = [f"🔥 <b>العمود الأضعف: {weak_name} ({weak_example}) - طاح {col_counter[weak_col]} مرة</b>\n"]
-    lines.append("🎯 <b>الأرقام التي تهرب من العمود الأضعف (مرتين فقط):</b>\n")
+    lines.append("🎯 <b>الأرقام التي تهرب من العمود الأضعف (مرتين):</b>\n")
     
     has_data = False
     for num in sorted(tracker.keys()):
-        state = tracker[num]
-        if state["count"] == 2:
+        if tracker[num] == 2:
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
             lines.append(f"• الرقم {num_str}: هرب من العمود الأضعف مرتين.")
