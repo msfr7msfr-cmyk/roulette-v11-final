@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V331 (Strongest Column for High & Low, Exactly 2 times)."""
+"""Roulette bot — V332 (Escape from Weakest Column, Exactly 2 times)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V331"
+BOT_VERSION = "V332"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -65,12 +65,6 @@ def get_column_example(c: int) -> str:
     if c == 3: return "3, 6, 9"
     return ""
 
-def is_high(n: int) -> bool:
-    return 19 <= n <= 36
-
-def is_low(n: int) -> bool:
-    return 1 <= n <= 18
-
 # ============ PARSING ============
 def parse_numbers(text: str) -> list[int]:
     normalized = "".join(
@@ -101,28 +95,27 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC ============
-def analyze_lovers(history: list[int]) -> str:
+def analyze_escape(history: list[int]) -> str:
     recent = history[-150:] if len(history) >= 150 else history[:]
     last_num = history[-1]
     
-    # 1. تحديد العمود الأقوى للكبيرة والصغيرة
-    high_cols = Counter()
-    low_cols = Counter()
-    
+    # 1. تحديد العمود الأضعف
+    col_counter = Counter()
     for num in recent:
         if num == 0: continue
         col = get_column(num)
-        if col == 0: continue
-        
-        if is_high(num): high_cols[col] += 1
-        elif is_low(num): low_cols[col] += 1
+        if col > 0: col_counter[col] += 1
 
-    top_high_col = high_cols.most_common(1)[0][0] if high_cols else 0
-    top_low_col = low_cols.most_common(1)[0][0] if low_cols else 0
+    if not col_counter:
+        return "❌ لا توجد بيانات كافية."
 
-    # 2. تحليل الأرقام
-    high_tracker = {i: {"col": None, "count": 0} for i in range(37)}
-    low_tracker = {i: {"col": None, "count": 0} for i in range(37)}
+    # نحدد الأضعف (الأقل)
+    weak_col = col_counter.most_common()[-1][0]
+    weak_name = get_column_name(weak_col)
+    weak_example = get_column_example(weak_col)
+
+    # 2. تحليل الأرقام (الهروب)
+    tracker = {i: {"count": 0, "is_broken": False} for i in range(37)}
     
     for i in range(len(recent) - 1):
         num = recent[i]
@@ -132,50 +125,28 @@ def analyze_lovers(history: list[int]) -> str:
         col = get_column(next_num)
         if col == 0: continue
         
-        if is_high(num):
-            state = high_tracker[num]
-            if state["col"] == col:
-                state["count"] += 1
-            elif state["col"] is None:
-                state["col"] = col
-                state["count"] = 1
-            else:
-                state["col"] = col
-                state["count"] = 1
-                
-        elif is_low(num):
-            state = low_tracker[num]
-            if state["col"] == col:
-                state["count"] += 1
-            elif state["col"] is None:
-                state["col"] = col
-                state["count"] = 1
-            else:
-                state["col"] = col
-                state["count"] = 1
-
-    lines = []
-    if top_high_col > 0:
-        lines.append(f"🔥 <b>أقوى عمود للأرقام الكبيرة:</b> {get_column_name(top_high_col)} ({get_column_example(top_high_col)})\n")
-        has_high = False
-        for num in sorted(high_tracker.keys()):
-            state = high_tracker[num]
-            if state["count"] == 2 and state["col"] == top_high_col:
-                has_high = True
-                num_str = f"🟢 <b>{num}</b>" if num == last_num else f"<b>{num}</b>"
-                lines.append(f"• الرقم {num_str}: يحب العمود القوي مرتين.")
-        if not has_high: lines.append("❌ لا توجد أرقام كبيرة مطابقة.")
+        state = tracker[num]
         
-    if top_low_col > 0:
-        lines.append(f"\n🔥 <b>أقوى عمود للأرقام الصغيرة:</b> {get_column_name(top_low_col)} ({get_column_example(top_low_col)})\n")
-        has_low = False
-        for num in sorted(low_tracker.keys()):
-            state = low_tracker[num]
-            if state["count"] == 2 and state["col"] == top_low_col:
-                has_low = True
-                num_str = f"🟢 <b>{num}</b>" if num == last_num else f"<b>{num}</b>"
-                lines.append(f"• الرقم {num_str}: يحب العمود القوي مرتين.")
-        if not has_low: lines.append("❌ لا توجد أرقام صغيرة مطابقة.")
+        if col == weak_col:
+            # إذا ذهب للعمود الأضعف، نمسح العداد
+            state["count"] = 0
+        else:
+            # إذا ذهب لأحد العمودين الأقويين، نزيد العداد
+            state["count"] += 1
+
+    lines = [f"🔥 <b>العمود الأضعف: {weak_name} ({weak_example}) - طاح {col_counter[weak_col]} مرة</b>\n"]
+    lines.append("🎯 <b>الأرقام التي تهرب من العمود الأضعف (مرتين فقط):</b>\n")
+    
+    has_data = False
+    for num in sorted(tracker.keys()):
+        state = tracker[num]
+        if state["count"] == 2:
+            has_data = True
+            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
+            lines.append(f"• الرقم {num_str}: هرب من العمود الأضعف مرتين.")
+
+    if not has_data:
+        lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
 
     return "\n".join(lines)
 
@@ -252,8 +223,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يحدد أقوى عمود للكبيرة وأقوى عمود للصغيرة.\n"
-        f"• يعرض الأرقام التي تكررت مرتين فقط.\n\n"
+        f"• يحدد العمود الأضعف في آخر 150 لفة.\n"
+        f"• يعرض الأرقام التي تهرب منه للعمودين الأقويين (مرتين فقط).\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -298,7 +269,7 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    send(chat_id, header + analyze_lovers(history))
+    send(chat_id, header + analyze_escape(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
