@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V333 (Escape Weakest Column: 2 Times, Reset on Weak)."""
+"""Roulette bot — V335 (Lovers of Strong Columns: Reset and Re-appear at 2)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V333"
+BOT_VERSION = "V335"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -95,8 +95,8 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC ============
-def analyze_escape(history: list[int]) -> str:
-    """يعرض الأرقام التي هربت من العمود الأضعف مرتين."""
+def analyze_strong_lovers(history: list[int]) -> str:
+    """يعرض الأرقام التي تحب العمودين الأقوياء (مرتين متتاليتين)."""
     recent = history[-150:] if len(history) >= 150 else history[:]
     last_num = history[-1]
     
@@ -114,7 +114,7 @@ def analyze_escape(history: list[int]) -> str:
     weak_name = get_column_name(weak_col)
     weak_example = get_column_example(weak_col)
 
-    # 2. تحليل الأرقام (الهروب)
+    # 2. تحليل الأرقام
     tracker = {i: 0 for i in range(37)}
     
     for i in range(len(recent) - 1):
@@ -126,19 +126,21 @@ def analyze_escape(history: list[int]) -> str:
         if col == 0: continue
         
         if col == weak_col:
+            # إذا ذهب للعمود الضعيف، العداد يرجع صفر
             tracker[num] = 0
         else:
+            # إذا ذهب لأحد العمودين الأقوياء، نزيد العداد
             tracker[num] += 1
 
     lines = [f"🔥 <b>العمود الأضعف: {weak_name} ({weak_example}) - طاح {col_counter[weak_col]} مرة</b>\n"]
-    lines.append("🎯 <b>الأرقام التي تهرب من العمود الأضعف (مرتين):</b>\n")
+    lines.append("🎯 <b>الأرقام التي تحب العمودين الأقوياء (مرتين متتاليتين):</b>\n")
     
     has_data = False
     for num in sorted(tracker.keys()):
         if tracker[num] == 2:
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str}: هرب من العمود الأضعف مرتين.")
+            lines.append(f"• الرقم {num_str}: ذهب للعمودين الأقوياء مرتين.")
 
     if not has_data:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
@@ -219,7 +221,8 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يحدد العمود الأضعف في آخر 150 لفة.\n"
-        f"• يعرض الأرقام التي تهرب منه للعمودين الأقويين (مرتين فقط).\n\n"
+        f"• يعرض الأرقام التي ذهبت للعمودين الأقوياء مرتين متتاليتين.\n"
+        f"• إذا ذهب الرقم للعمود الأضعف، يرجع العداد صفر.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -264,7 +267,7 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    send(chat_id, header + analyze_escape(history))
+    send(chat_id, header + analyze_strong_lovers(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
