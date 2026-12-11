@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V330 (Strongest Column: Lovers vs Haters in 150 Spins)."""
+"""Roulette bot — V331 (Strongest Column for High & Low, Exactly 2 times)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V330"
+BOT_VERSION = "V331"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -65,6 +65,12 @@ def get_column_example(c: int) -> str:
     if c == 3: return "3, 6, 9"
     return ""
 
+def is_high(n: int) -> bool:
+    return 19 <= n <= 36
+
+def is_low(n: int) -> bool:
+    return 1 <= n <= 18
+
 # ============ PARSING ============
 def parse_numbers(text: str) -> list[int]:
     normalized = "".join(
@@ -95,31 +101,28 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC ============
-def analyze_strongest_column_lovers_haters(history: list[int]) -> str:
-    """يحدد العمود الأقوى، ويقسم الأرقام إلى محبين وكارهين له."""
+def analyze_lovers(history: list[int]) -> str:
     recent = history[-150:] if len(history) >= 150 else history[:]
     last_num = history[-1]
     
-    # 1. تحديد العمود الأقوى
-    col_counter = Counter()
+    # 1. تحديد العمود الأقوى للكبيرة والصغيرة
+    high_cols = Counter()
+    low_cols = Counter()
+    
     for num in recent:
         if num == 0: continue
         col = get_column(num)
-        if col > 0: col_counter[col] += 1
+        if col == 0: continue
         
-    if not col_counter:
-        return "❌ لا توجد بيانات كافية."
-        
-    top_col, top_count = col_counter.most_common(1)[0]
-    col_name = get_column_name(top_col)
-    col_example = get_column_example(top_col)
-    
-    # 2. تحليل الأرقام (من يحب العمود ومن يكرهه)
-    lovers = []
-    haters = []
-    
-    # tracker[num][col] = count
-    tracker = {i: Counter() for i in range(37)}
+        if is_high(num): high_cols[col] += 1
+        elif is_low(num): low_cols[col] += 1
+
+    top_high_col = high_cols.most_common(1)[0][0] if high_cols else 0
+    top_low_col = low_cols.most_common(1)[0][0] if low_cols else 0
+
+    # 2. تحليل الأرقام
+    high_tracker = {i: {"col": None, "count": 0} for i in range(37)}
+    low_tracker = {i: {"col": None, "count": 0} for i in range(37)}
     
     for i in range(len(recent) - 1):
         num = recent[i]
@@ -127,42 +130,52 @@ def analyze_strongest_column_lovers_haters(history: list[int]) -> str:
         
         if num == 0 or next_num == 0: continue
         col = get_column(next_num)
-        if col > 0:
-            tracker[num][col] += 1
+        if col == 0: continue
+        
+        if is_high(num):
+            state = high_tracker[num]
+            if state["col"] == col:
+                state["count"] += 1
+            elif state["col"] is None:
+                state["col"] = col
+                state["count"] = 1
+            else:
+                state["col"] = col
+                state["count"] = 1
+                
+        elif is_low(num):
+            state = low_tracker[num]
+            if state["col"] == col:
+                state["count"] += 1
+            elif state["col"] is None:
+                state["col"] = col
+                state["count"] = 1
+            else:
+                state["col"] = col
+                state["count"] = 1
 
-    for num in range(37):
-        if num == 0: continue
-        counts = tracker[num]
-        if not counts: continue
+    lines = []
+    if top_high_col > 0:
+        lines.append(f"🔥 <b>أقوى عمود للأرقام الكبيرة:</b> {get_column_name(top_high_col)} ({get_column_example(top_high_col)})\n")
+        has_high = False
+        for num in sorted(high_tracker.keys()):
+            state = high_tracker[num]
+            if state["count"] == 2 and state["col"] == top_high_col:
+                has_high = True
+                num_str = f"🟢 <b>{num}</b>" if num == last_num else f"<b>{num}</b>"
+                lines.append(f"• الرقم {num_str}: يحب العمود القوي مرتين.")
+        if not has_high: lines.append("❌ لا توجد أرقام كبيرة مطابقة.")
         
-        # عدد المرات التي ذهب فيها للعمود الأقوى
-        love_count = counts.get(top_col, 0)
-        
-        # عدد المرات التي ذهب فيها لأي عمود آخر
-        hate_count = sum(c for col, c in counts.items() if col != top_col)
-        
-        if love_count > 0:
-            num_str = f"🟢 <b>{num}</b>" if num == last_num else f"<b>{num}</b>"
-            lovers.append(f"{num_str} (مرات: {love_count})")
-            
-        if hate_count > 0:
-            num_str = f"🟢 <b>{num}</b>" if num == last_num else f"<b>{num}</b>"
-            haters.append(f"{num_str} (مرات: {hate_count})")
-
-    # 3. بناء التقرير
-    lines = [f"🔥 <b>العمود الأقوى: {col_name} ({col_example}) - طاح {top_count} مرة</b>\n"]
-    
-    lines.append("💚 <b>الأرقام التي تحب العمود القوي (إذا طاح أحدها، العب على العمود):</b>")
-    if lovers:
-        lines.append("، ".join(lovers))
-    else:
-        lines.append("❌ لا يوجد.")
-        
-    lines.append("\n💔 <b>الأرقام التي لا تحب العمود القوي (إذا طاح أحدها، ابتعد عن العمود):</b>")
-    if haters:
-        lines.append("، ".join(haters))
-    else:
-        lines.append("❌ لا يوجد.")
+    if top_low_col > 0:
+        lines.append(f"\n🔥 <b>أقوى عمود للأرقام الصغيرة:</b> {get_column_name(top_low_col)} ({get_column_example(top_low_col)})\n")
+        has_low = False
+        for num in sorted(low_tracker.keys()):
+            state = low_tracker[num]
+            if state["count"] == 2 and state["col"] == top_low_col:
+                has_low = True
+                num_str = f"🟢 <b>{num}</b>" if num == last_num else f"<b>{num}</b>"
+                lines.append(f"• الرقم {num_str}: يحب العمود القوي مرتين.")
+        if not has_low: lines.append("❌ لا توجد أرقام صغيرة مطابقة.")
 
     return "\n".join(lines)
 
@@ -239,8 +252,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يحدد العمود الأقوى في آخر 150 لفة.\n"
-        f"• يعرض الأرقام التي تحب العمود، والأرقام التي تكرهه.\n\n"
+        f"• يحدد أقوى عمود للكبيرة وأقوى عمود للصغيرة.\n"
+        f"• يعرض الأرقام التي تكررت مرتين فقط.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -285,8 +298,7 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    # التقرير الوحيد
-    send(chat_id, header + analyze_strongest_column_lovers_haters(history))
+    send(chat_id, header + analyze_lovers(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
