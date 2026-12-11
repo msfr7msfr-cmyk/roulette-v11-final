@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V335 (Lovers of Strong Columns: Reset and Re-appear at 2)."""
+"""Roulette bot — V336 (Show Column Ranking + Lovers of Strong Columns)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V335"
+BOT_VERSION = "V336"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -96,11 +96,11 @@ def parse_numbers(text: str) -> list[int]:
 
 # ============ CORE LOGIC ============
 def analyze_strong_lovers(history: list[int]) -> str:
-    """يعرض الأرقام التي تحب العمودين الأقوياء (مرتين متتاليتين)."""
+    """يعرض ترتيب الأعمدة + الأرقام التي تحب العمودين الأقوياء (مرتين متتاليتين)."""
     recent = history[-150:] if len(history) >= 150 else history[:]
     last_num = history[-1]
     
-    # 1. تحديد العمود الأضعف
+    # 1. تحديد ترتيب الأعمدة
     col_counter = Counter()
     for num in recent:
         if num == 0: continue
@@ -110,9 +110,16 @@ def analyze_strong_lovers(history: list[int]) -> str:
     if not col_counter:
         return "❌ لا توجد بيانات كافية."
 
-    weak_col = col_counter.most_common()[-1][0]
-    weak_name = get_column_name(weak_col)
-    weak_example = get_column_example(weak_col)
+    # ترتيب الأعمدة من الأقوى للأضعف
+    sorted_cols = col_counter.most_common()
+    # إذا كان فيه عمود ما طاح منه ولا مرة، نضيفه في الآخر
+    for c in [1, 2, 3]:
+        if c not in col_counter:
+            sorted_cols.append((c, 0))
+
+    col1, count1 = sorted_cols[0]
+    col2, count2 = sorted_cols[1]
+    weak_col, weak_count = sorted_cols[2]
 
     # 2. تحليل الأرقام
     tracker = {i: 0 for i in range(37)}
@@ -126,13 +133,16 @@ def analyze_strong_lovers(history: list[int]) -> str:
         if col == 0: continue
         
         if col == weak_col:
-            # إذا ذهب للعمود الضعيف، العداد يرجع صفر
             tracker[num] = 0
         else:
-            # إذا ذهب لأحد العمودين الأقوياء، نزيد العداد
             tracker[num] += 1
 
-    lines = [f"🔥 <b>العمود الأضعف: {weak_name} ({weak_example}) - طاح {col_counter[weak_col]} مرة</b>\n"]
+    # 3. بناء التقرير
+    lines = ["📊 <b>ترتيب الأعمدة في آخر 150 لفة:</b>"]
+    lines.append(f"🥇 <b>الأقوى:</b> {get_column_name(col1)} ({get_column_example(col1)}) - طاح {count1} مرة.")
+    lines.append(f"🥈 <b>الثاني:</b> {get_column_name(col2)} ({get_column_example(col2)}) - طاح {count2} مرة.")
+    lines.append(f"🥉 <b>الأضعف:</b> {get_column_name(weak_col)} ({get_column_example(weak_col)}) - طاح {weak_count} مرة.\n")
+    
     lines.append("🎯 <b>الأرقام التي تحب العمودين الأقوياء (مرتين متتاليتين):</b>\n")
     
     has_data = False
@@ -220,9 +230,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يحدد العمود الأضعف في آخر 150 لفة.\n"
-        f"• يعرض الأرقام التي ذهبت للعمودين الأقوياء مرتين متتاليتين.\n"
-        f"• إذا ذهب الرقم للعمود الأضعف، يرجع العداد صفر.\n\n"
+        f"• يوضح ترتيب الأعمدة (الأقوى، الثاني، الأضعف).\n"
+        f"• يعرض الأرقام التي ذهبت للعمودين الأقوياء مرتين متتاليتين.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
