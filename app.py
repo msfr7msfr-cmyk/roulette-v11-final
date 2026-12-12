@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V338 (Clean Formatting for Strongest Color Column)."""
+"""Roulette bot — V339 (Strongest Color Column: 2-3 times in 150 Spins)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V338"
+BOT_VERSION = "V339"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -140,23 +140,22 @@ def analyze_strong_color_column(history: list[int]) -> str:
         
         if col == top_col:
             tracker[num] += 1
-            if tracker[num] >= 4:
-                tracker[num] = 0
 
     # 4. بناء التقرير (تنسيق نظيف)
     lines = []
     lines.append(f"🔥 <b>اللون الأقوى:</b> {strong_color_ar} (طاح {color_count} مرة)")
     lines.append(f"📊 <b>أقوى عمود للون:</b> {col_name} ({col_example}) - طاح {top_count} مرة")
     lines.append("")
-    lines.append(f"🎯 <b>الأرقام التي تحب العمود ({col_name}) 3 مرات:</b>")
+    lines.append(f"🎯 <b>الأرقام التي تحب العمود ({col_name}) من 2 إلى 3 مرات:</b>")
     lines.append("")
 
     has_data = False
     for num in sorted(tracker.keys()):
-        if tracker[num] == 3:
+        # الشرط: من 2 إلى 3
+        if 2 <= tracker[num] <= 3:
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): ذهب لأقوى عمود 3 مرات.")
+            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): ذهب لأقوى عمود {tracker[num]} مرات.")
 
     if not has_data:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
@@ -237,8 +236,7 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يحدد اللون الأقوى وأقوى عمود له.\n"
-        f"• يعرض الأرقام التي تحب هذا العمود 3 مرات.\n"
-        f"• إذا وصلت 4 مرات، ينمسح الرقم.\n\n"
+        f"• يعرض الأرقام التي تحب هذا العمود من 2 إلى 3 مرات.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
