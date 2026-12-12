@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V340 (Strongest & Weakest Color Columns: 2-3 times)."""
+"""Roulette bot — V341 (Strongest & Weakest Columns: 2-3 times)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V340"
+BOT_VERSION = "V341"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -95,66 +95,50 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC ============
-def analyze_color_columns(history: list[int]) -> str:
+def analyze_columns(history: list[int]) -> str:
     recent = history[-150:] if len(history) >= 150 else history[:]
     last_num = history[-1]
     
-    # 1. تحديد الألوان
-    color_counter = Counter()
+    # 1. تحديد قوة الأعمدة
+    col_counter = Counter()
     for num in recent:
         if num == 0: continue
-        c = get_color(num)
-        if c != "ZERO": color_counter[c] += 1
+        col = get_column(num)
+        if col > 0: col_counter[col] += 1
 
-    if not color_counter:
+    if not col_counter:
         return "❌ لا توجد بيانات كافية."
-        
-    sorted_colors = color_counter.most_common()
-    strong_color, strong_count = sorted_colors[0]
-    weak_color, weak_count = sorted_colors[-1] if len(sorted_colors) > 1 else ("", 0)
 
-    # 2. الأقوى
-    strong_cols = Counter()
-    for num in recent:
-        if num == 0: continue
-        if get_color(num) == strong_color:
-            col = get_column(num)
-            if col > 0: strong_cols[col] += 1
-            
-    top_strong_col = strong_cols.most_common(1)[0][0] if strong_cols else 0
-    
+    # ترتيب الأعمدة
+    sorted_cols = col_counter.most_common()
+    for c in [1, 2, 3]:
+        if c not in col_counter:
+            sorted_cols.append((c, 0))
+
+    strong_col, strong_count = sorted_cols[0]
+    weak_col, weak_count = sorted_cols[-1]
+
+    # 2. تحليل الأرقام للعمود الأقوى
     strong_tracker = {i: 0 for i in range(37)}
     for i in range(len(recent) - 1):
         num = recent[i]
         next_num = recent[i+1]
         if num == 0 or next_num == 0: continue
-        col = get_column(next_num)
-        if col == top_strong_col:
+        if get_column(next_num) == strong_col:
             strong_tracker[num] += 1
 
-    # 3. الأضعف
-    weak_cols = Counter()
-    for num in recent:
-        if num == 0: continue
-        if get_color(num) == weak_color:
-            col = get_column(num)
-            if col > 0: weak_cols[col] += 1
-            
-    top_weak_col = weak_cols.most_common(1)[0][0] if weak_cols else 0
-    
+    # 3. تحليل الأرقام للعمود الأضعف
     weak_tracker = {i: 0 for i in range(37)}
     for i in range(len(recent) - 1):
         num = recent[i]
         next_num = recent[i+1]
         if num == 0 or next_num == 0: continue
-        col = get_column(next_num)
-        if col == top_weak_col:
+        if get_column(next_num) == weak_col:
             weak_tracker[num] += 1
 
     # 4. بناء التقرير
-    lines = ["🔥 <b>القسم الأول: اللون الأقوى</b>"]
-    lines.append(f"اللون: {get_color_ar(strong_color)} (طاح {strong_count} مرة)")
-    lines.append(f"العمود الأقوى للون: {get_column_name(top_strong_col)} ({get_column_example(top_strong_col)})")
+    lines = [f"🔥 <b>القسم الأول: العمود الأقوى</b>"]
+    lines.append(f"العمود: {get_column_name(strong_col)} ({get_column_example(strong_col)}) - طاح {strong_count} مرة.")
     lines.append("")
     
     has_strong = False
@@ -162,12 +146,11 @@ def analyze_color_columns(history: list[int]) -> str:
         if 2 <= strong_tracker[num] <= 3:
             has_strong = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str}: ذهب للعمود {strong_tracker[num]} مرات.")
+            lines.append(f"• الرقم {num_str}: ذهب للعمود الأقوى {strong_tracker[num]} مرات.")
     if not has_strong: lines.append("❌ لا توجد أرقام مطابقة.")
 
-    lines.append("\n🧊 <b>القسم الثاني: اللون الأضعف</b>")
-    lines.append(f"اللون: {get_color_ar(weak_color)} (طاح {weak_count} مرة)")
-    lines.append(f"العمود الأقوى للون: {get_column_name(top_weak_col)} ({get_column_example(top_weak_col)})")
+    lines.append("\n🧊 <b>القسم الثاني: العمود الأضعف</b>")
+    lines.append(f"العمود: {get_column_name(weak_col)} ({get_column_example(weak_col)}) - طاح {weak_count} مرة.")
     lines.append("")
     
     has_weak = False
@@ -175,7 +158,7 @@ def analyze_color_columns(history: list[int]) -> str:
         if 2 <= weak_tracker[num] <= 3:
             has_weak = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str}: ذهب للعمود {weak_tracker[num]} مرات.")
+            lines.append(f"• الرقم {num_str}: ذهب للعمود الأضعف {weak_tracker[num]} مرات.")
     if not has_weak: lines.append("❌ لا توجد أرقام مطابقة.")
 
     return "\n".join(lines)
@@ -254,7 +237,7 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يرسل تقريراً للأقوى وتقريراً للأضعف.\n"
-        f"• يعرض الأرقام التي تحب العمود من 2 إلى 3 مرات.\n\n"
+        f"• يعرض الأرقام التي تكررت من 2 إلى 3 مرات.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -299,7 +282,7 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    send(chat_id, header + analyze_color_columns(history))
+    send(chat_id, header + analyze_columns(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
