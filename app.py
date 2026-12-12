@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V337 (Strongest Color Column: 3 times, Reset at 4)."""
+"""Roulette bot — V338 (Clean Formatting for Strongest Color Column)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V337"
+BOT_VERSION = "V338"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -140,16 +140,17 @@ def analyze_strong_color_column(history: list[int]) -> str:
         
         if col == top_col:
             tracker[num] += 1
-            # إذا وصل 4 مرات، يمسح
             if tracker[num] >= 4:
                 tracker[num] = 0
 
-    # 4. بناء التقرير
-    lines = [f"🔥 <b>اللون الأقوى: {strong_color_ar} ({color_count} مرة)</b>"]
-    lines.append(f"📊 <b>أقوى عمود للون: {col_name} ({col_example}) - طاح {top_count} مرة.\n")
-    
-    lines.append(f"🎯 <b>الأرقام التي تحب العمود ({col_name}) 3 مرات:</b>\n")
-    
+    # 4. بناء التقرير (تنسيق نظيف)
+    lines = []
+    lines.append(f"🔥 <b>اللون الأقوى:</b> {strong_color_ar} (طاح {color_count} مرة)")
+    lines.append(f"📊 <b>أقوى عمود للون:</b> {col_name} ({col_example}) - طاح {top_count} مرة")
+    lines.append("")
+    lines.append(f"🎯 <b>الأرقام التي تحب العمود ({col_name}) 3 مرات:</b>")
+    lines.append("")
+
     has_data = False
     for num in sorted(tracker.keys()):
         if tracker[num] == 3:
