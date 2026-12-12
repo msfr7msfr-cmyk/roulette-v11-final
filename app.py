@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V341 (Strongest & Weakest Columns: 2-3 times)."""
+"""Roulette bot — V343 (Families Favorite Column: 2 to 4 times in 250 spins)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V341"
+BOT_VERSION = "V343"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -36,6 +36,21 @@ WHEEL_SIZE = 37
 WHEEL_INDEX = {n: i for i, n in enumerate(WHEEL)}
 RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
 BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33, 35}
+
+# العائلات المطلوبة (4 إلى 9)
+FAMILIES = {
+    "4": {4, 14, 24, 34},
+    "5": {5, 15, 25, 35},
+    "6": {6, 16, 26, 36},
+    "7": {7, 17, 27},
+    "8": {8, 18, 28},
+    "9": {9, 19, 29}
+}
+
+def get_family(n: int) -> str:
+    for fam, nums in FAMILIES.items():
+        if n in nums: return fam
+    return ""
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -95,71 +110,50 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC ============
-def analyze_columns(history: list[int]) -> str:
-    recent = history[-150:] if len(history) >= 150 else history[:]
+def analyze_families_favorite_column(history: list[int]) -> str:
+    # التعديل: النافذة أصبحت 250 لفة
+    recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
-    # 1. تحديد قوة الأعمدة
-    col_counter = Counter()
-    for num in recent:
-        if num == 0: continue
-        col = get_column(num)
-        if col > 0: col_counter[col] += 1
-
-    if not col_counter:
-        return "❌ لا توجد بيانات كافية."
-
-    # ترتيب الأعمدة
-    sorted_cols = col_counter.most_common()
-    for c in [1, 2, 3]:
-        if c not in col_counter:
-            sorted_cols.append((c, 0))
-
-    strong_col, strong_count = sorted_cols[0]
-    weak_col, weak_count = sorted_cols[-1]
-
-    # 2. تحليل الأرقام للعمود الأقوى
-    strong_tracker = {i: 0 for i in range(37)}
+    # tracker[family][column] = count
+    tracker = {fam: Counter() for fam in FAMILIES.keys()}
+    
     for i in range(len(recent) - 1):
         num = recent[i]
         next_num = recent[i+1]
+        
         if num == 0 or next_num == 0: continue
-        if get_column(next_num) == strong_col:
-            strong_tracker[num] += 1
+        
+        fam = get_family(num)
+        if fam:
+            col = get_column(next_num)
+            if col > 0:
+                tracker[fam][col] += 1
 
-    # 3. تحليل الأرقام للعمود الأضعف
-    weak_tracker = {i: 0 for i in range(37)}
-    for i in range(len(recent) - 1):
-        num = recent[i]
-        next_num = recent[i+1]
-        if num == 0 or next_num == 0: continue
-        if get_column(next_num) == weak_col:
-            weak_tracker[num] += 1
+    lines = ["🎯 <b>العائلات التي تحب عموماً معيناً (من 2 إلى 4 مرات):</b>"]
+    has_data = False
 
-    # 4. بناء التقرير
-    lines = [f"🔥 <b>القسم الأول: العمود الأقوى</b>"]
-    lines.append(f"العمود: {get_column_name(strong_col)} ({get_column_example(strong_col)}) - طاح {strong_count} مرة.")
-    lines.append("")
-    
-    has_strong = False
-    for num in sorted(strong_tracker.keys()):
-        if 2 <= strong_tracker[num] <= 3:
-            has_strong = True
-            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str}: ذهب للعمود الأقوى {strong_tracker[num]} مرات.")
-    if not has_strong: lines.append("❌ لا توجد أرقام مطابقة.")
+    for fam in sorted(FAMILIES.keys()):
+        counts = tracker[fam]
+        if not counts: continue
+        
+        # نأخذ العمود المفضل
+        best_col, max_count = counts.most_common(1)[0]
+        
+        # الشرط: من 2 إلى 4
+        if 2 <= max_count <= 4:
+            has_data = True
+            col_name = get_column_name(best_col)
+            col_example = get_column_example(best_col)
+            
+            # إضافة علامة إذا كان آخر رقم من العائلة
+            icon = " 🟢" if last_num in FAMILIES[fam] else ""
+            nums_ar = "، ".join(str(n) for n in sorted(FAMILIES[fam]))
+            
+            lines.append(f"• عائلة <b>{fam}</b> ({nums_ar}){icon}: تحب العمود {col_name} ({col_example}) - تكرر {max_count} مرات.")
 
-    lines.append("\n🧊 <b>القسم الثاني: العمود الأضعف</b>")
-    lines.append(f"العمود: {get_column_name(weak_col)} ({get_column_example(weak_col)}) - طاح {weak_count} مرة.")
-    lines.append("")
-    
-    has_weak = False
-    for num in sorted(weak_tracker.keys()):
-        if 2 <= weak_tracker[num] <= 3:
-            has_weak = True
-            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str}: ذهب للعمود الأضعف {weak_tracker[num]} مرات.")
-    if not has_weak: lines.append("❌ لا توجد أرقام مطابقة.")
+    if not has_data:
+        lines.append("❌ لا توجد عائلات تطابق الشروط حالياً.")
 
     return "\n".join(lines)
 
@@ -236,8 +230,9 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يرسل تقريراً للأقوى وتقريراً للأضعف.\n"
-        f"• يعرض الأرقام التي تكررت من 2 إلى 3 مرات.\n\n"
+        f"• يحلل العائلات (4 إلى 9).\n"
+        f"• يعرض العمود المفضل لكل عائلة (من 2 إلى 4 مرات).\n"
+        f"• البحث في آخر 250 لفة.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -282,7 +277,7 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    send(chat_id, header + analyze_columns(history))
+    send(chat_id, header + analyze_families_favorite_column(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
