@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V339 (Strongest Color Column: 2-3 times in 150 Spins)."""
+"""Roulette bot — V340 (Strongest & Weakest Color Columns: 2-3 times)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V339"
+BOT_VERSION = "V340"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -95,11 +95,11 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC ============
-def analyze_strong_color_column(history: list[int]) -> str:
+def analyze_color_columns(history: list[int]) -> str:
     recent = history[-150:] if len(history) >= 150 else history[:]
     last_num = history[-1]
     
-    # 1. تحديد اللون الأقوى
+    # 1. تحديد الألوان
     color_counter = Counter()
     for num in recent:
         if num == 0: continue
@@ -108,57 +108,75 @@ def analyze_strong_color_column(history: list[int]) -> str:
 
     if not color_counter:
         return "❌ لا توجد بيانات كافية."
+        
+    sorted_colors = color_counter.most_common()
+    strong_color, strong_count = sorted_colors[0]
+    weak_color, weak_count = sorted_colors[-1] if len(sorted_colors) > 1 else ("", 0)
 
-    strong_color, color_count = color_counter.most_common(1)[0]
-    strong_color_ar = get_color_ar(strong_color)
-
-    # 2. تحديد أقوى عمود للون الأقوى
-    col_counter = Counter()
+    # 2. الأقوى
+    strong_cols = Counter()
     for num in recent:
         if num == 0: continue
         if get_color(num) == strong_color:
             col = get_column(num)
-            if col > 0: col_counter[col] += 1
-
-    if not col_counter:
-        return "❌ لا توجد بيانات كافية للعمود."
-
-    top_col, top_count = col_counter.most_common(1)[0]
-    col_name = get_column_name(top_col)
-    col_example = get_column_example(top_col)
-
-    # 3. تحليل الأرقام (الذهاب لأقوى عمود)
-    tracker = {i: 0 for i in range(37)}
+            if col > 0: strong_cols[col] += 1
+            
+    top_strong_col = strong_cols.most_common(1)[0][0] if strong_cols else 0
     
+    strong_tracker = {i: 0 for i in range(37)}
     for i in range(len(recent) - 1):
         num = recent[i]
         next_num = recent[i+1]
-        
         if num == 0 or next_num == 0: continue
         col = get_column(next_num)
-        if col == 0: continue
-        
-        if col == top_col:
-            tracker[num] += 1
+        if col == top_strong_col:
+            strong_tracker[num] += 1
 
-    # 4. بناء التقرير (تنسيق نظيف)
-    lines = []
-    lines.append(f"🔥 <b>اللون الأقوى:</b> {strong_color_ar} (طاح {color_count} مرة)")
-    lines.append(f"📊 <b>أقوى عمود للون:</b> {col_name} ({col_example}) - طاح {top_count} مرة")
-    lines.append("")
-    lines.append(f"🎯 <b>الأرقام التي تحب العمود ({col_name}) من 2 إلى 3 مرات:</b>")
-    lines.append("")
+    # 3. الأضعف
+    weak_cols = Counter()
+    for num in recent:
+        if num == 0: continue
+        if get_color(num) == weak_color:
+            col = get_column(num)
+            if col > 0: weak_cols[col] += 1
+            
+    top_weak_col = weak_cols.most_common(1)[0][0] if weak_cols else 0
+    
+    weak_tracker = {i: 0 for i in range(37)}
+    for i in range(len(recent) - 1):
+        num = recent[i]
+        next_num = recent[i+1]
+        if num == 0 or next_num == 0: continue
+        col = get_column(next_num)
+        if col == top_weak_col:
+            weak_tracker[num] += 1
 
-    has_data = False
-    for num in sorted(tracker.keys()):
-        # الشرط: من 2 إلى 3
-        if 2 <= tracker[num] <= 3:
-            has_data = True
+    # 4. بناء التقرير
+    lines = ["🔥 <b>القسم الأول: اللون الأقوى</b>"]
+    lines.append(f"اللون: {get_color_ar(strong_color)} (طاح {strong_count} مرة)")
+    lines.append(f"العمود الأقوى للون: {get_column_name(top_strong_col)} ({get_column_example(top_strong_col)})")
+    lines.append("")
+    
+    has_strong = False
+    for num in sorted(strong_tracker.keys()):
+        if 2 <= strong_tracker[num] <= 3:
+            has_strong = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): ذهب لأقوى عمود {tracker[num]} مرات.")
+            lines.append(f"• الرقم {num_str}: ذهب للعمود {strong_tracker[num]} مرات.")
+    if not has_strong: lines.append("❌ لا توجد أرقام مطابقة.")
 
-    if not has_data:
-        lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
+    lines.append("\n🧊 <b>القسم الثاني: اللون الأضعف</b>")
+    lines.append(f"اللون: {get_color_ar(weak_color)} (طاح {weak_count} مرة)")
+    lines.append(f"العمود الأقوى للون: {get_column_name(top_weak_col)} ({get_column_example(top_weak_col)})")
+    lines.append("")
+    
+    has_weak = False
+    for num in sorted(weak_tracker.keys()):
+        if 2 <= weak_tracker[num] <= 3:
+            has_weak = True
+            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
+            lines.append(f"• الرقم {num_str}: ذهب للعمود {weak_tracker[num]} مرات.")
+    if not has_weak: lines.append("❌ لا توجد أرقام مطابقة.")
 
     return "\n".join(lines)
 
@@ -235,8 +253,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يحدد اللون الأقوى وأقوى عمود له.\n"
-        f"• يعرض الأرقام التي تحب هذا العمود من 2 إلى 3 مرات.\n\n"
+        f"• يرسل تقريراً للأقوى وتقريراً للأضعف.\n"
+        f"• يعرض الأرقام التي تحب العمود من 2 إلى 3 مرات.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -281,7 +299,7 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    send(chat_id, header + analyze_strong_color_column(history))
+    send(chat_id, header + analyze_color_columns(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
