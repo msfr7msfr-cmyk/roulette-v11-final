@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V343 (Families Favorite Column: 2 to 4 times in 250 spins)."""
+"""Roulette bot — V344 (Individual Numbers Favorite Column: 2 to 4 times)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V343"
+BOT_VERSION = "V344"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -37,20 +37,15 @@ WHEEL_INDEX = {n: i for i, n in enumerate(WHEEL)}
 RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
 BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33, 35}
 
-# العائلات المطلوبة (4 إلى 9)
-FAMILIES = {
-    "4": {4, 14, 24, 34},
-    "5": {5, 15, 25, 35},
-    "6": {6, 16, 26, 36},
-    "7": {7, 17, 27},
-    "8": {8, 18, 28},
-    "9": {9, 19, 29}
+# الأرقام المطلوبة فقط (من 4 إلى 9)
+TARGET_NUMBERS = {
+    4, 14, 24, 34,
+    5, 15, 25, 35,
+    6, 16, 26, 36,
+    7, 17, 27,
+    8, 18, 28,
+    9, 19, 29
 }
-
-def get_family(n: int) -> str:
-    for fam, nums in FAMILIES.items():
-        if n in nums: return fam
-    return ""
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -110,13 +105,12 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC ============
-def analyze_families_favorite_column(history: list[int]) -> str:
-    # التعديل: النافذة أصبحت 250 لفة
+def analyze_target_numbers(history: list[int]) -> str:
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
-    # tracker[family][column] = count
-    tracker = {fam: Counter() for fam in FAMILIES.keys()}
+    # tracker[num][col] = count
+    tracker = {num: Counter() for num in TARGET_NUMBERS}
     
     for i in range(len(recent) - 1):
         num = recent[i]
@@ -124,17 +118,16 @@ def analyze_families_favorite_column(history: list[int]) -> str:
         
         if num == 0 or next_num == 0: continue
         
-        fam = get_family(num)
-        if fam:
+        if num in TARGET_NUMBERS:
             col = get_column(next_num)
             if col > 0:
-                tracker[fam][col] += 1
+                tracker[num][col] += 1
 
-    lines = ["🎯 <b>العائلات التي تحب عموماً معيناً (من 2 إلى 4 مرات):</b>"]
+    lines = ["🎯 <b>الأرقام التي تحب عموداً معيناً (من 2 إلى 4 مرات في آخر 250 لفة):</b>"]
     has_data = False
 
-    for fam in sorted(FAMILIES.keys()):
-        counts = tracker[fam]
+    for num in sorted(TARGET_NUMBERS):
+        counts = tracker[num]
         if not counts: continue
         
         # نأخذ العمود المفضل
@@ -143,17 +136,13 @@ def analyze_families_favorite_column(history: list[int]) -> str:
         # الشرط: من 2 إلى 4
         if 2 <= max_count <= 4:
             has_data = True
+            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
             col_name = get_column_name(best_col)
             col_example = get_column_example(best_col)
-            
-            # إضافة علامة إذا كان آخر رقم من العائلة
-            icon = " 🟢" if last_num in FAMILIES[fam] else ""
-            nums_ar = "، ".join(str(n) for n in sorted(FAMILIES[fam]))
-            
-            lines.append(f"• عائلة <b>{fam}</b> ({nums_ar}){icon}: تحب العمود {col_name} ({col_example}) - تكرر {max_count} مرات.")
+            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): يحب العمود {col_name} ({col_example}) - تكرر {max_count} مرات.")
 
     if not has_data:
-        lines.append("❌ لا توجد عائلات تطابق الشروط حالياً.")
+        lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
 
     return "\n".join(lines)
 
@@ -230,8 +219,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يحلل العائلات (4 إلى 9).\n"
-        f"• يعرض العمود المفضل لكل عائلة (من 2 إلى 4 مرات).\n"
+        f"• يحلل الأرقام (4-9) بشكل فردي.\n"
+        f"• يعرض العمود المفضل لكل رقم (من 2 إلى 4 مرات).\n"
         f"• البحث في آخر 250 لفة.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
@@ -277,7 +266,7 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    send(chat_id, header + analyze_families_favorite_column(history))
+    send(chat_id, header + analyze_target_numbers(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
