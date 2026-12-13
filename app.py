@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V354 (Old Report + New Box: Escape from REAL Column)."""
+"""Roulette bot — V355 (Stays in Real Column: 2 times, Reset on Escape)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V354"
+BOT_VERSION = "V355"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -36,16 +36,6 @@ WHEEL_SIZE = 37
 WHEEL_INDEX = {n: i for i, n in enumerate(WHEEL)}
 RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
 BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33, 35}
-
-# الأرقام المطلوبة فقط (من 4 إلى 9)
-TARGET_NUMBERS = {
-    4, 14, 24, 34,
-    5, 15, 25, 35,
-    6, 16, 26, 36,
-    7, 17, 27,
-    8, 18, 28,
-    9, 19, 29
-}
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -105,84 +95,81 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC ============
-def analyze_target_numbers(history: list[int]) -> str:
+def analyze_stays_in_column(history: list[int]) -> str:
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
-    # 1. القسم القديم: الأرقام التي تحب عمودها (مرتين)
-    fav_cols = {num: Counter() for num in TARGET_NUMBERS}
-    for i in range(len(recent) - 1):
-        num = recent[i]
-        next_num = recent[i+1]
-        if num == 0 or next_num == 0: continue
-        if num in TARGET_NUMBERS:
-            col = get_column(next_num)
-            if col > 0:
-                fav_cols[num][col] += 1
-
-    best_cols = {}
-    for num, counts in fav_cols.items():
-        if counts:
-            best_cols[num] = counts.most_common(1)[0][0]
-
-    lines = ["🎯 <b>الأرقام التي تحب عموداً معيناً (مرتين فقط):</b>"]
-    has_data = False
-
-    for num in sorted(TARGET_NUMBERS):
-        if num not in best_cols: continue
-        counts = fav_cols[num]
-        best_col = best_cols[num]
-        count = counts[best_col]
-        
-        if count == 2:
-            has_data = True
-            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            col_name = get_column_name(best_col)
-            col_example = get_column_example(best_col)
-            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): يحب العمود {col_name} ({col_example}) - تكرر مرتين.")
-
-    if not has_data:
-        lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
-
-    # 2. القسم الجديد: الهروب من العمود الحقيقي (مرتين)
-    escape_tracker = {num: {"count": 0, "is_deleted": False} for num in TARGET_NUMBERS}
+    # tracker[num] = {"count": 0, "is_broken": False}
+    tracker = {i: {"count": 0, "is_broken": False} for i in range(37)}
     
     for i in range(len(recent) - 1):
         num = recent[i]
         next_num = recent[i+1]
         
         if num == 0 or next_num == 0: continue
-        if num not in TARGET_NUMBERS: continue
         
-        # العمود الحقيقي للرقم نفسه
         real_col = get_column(num)
         next_col = get_column(next_num)
         
-        if next_col != real_col:
-            # هرب
-            if not escape_tracker[num]["is_deleted"]:
-                escape_tracker[num]["count"] += 1
+        if real_col == 0 or next_col == 0: continue
+        
+        state = tracker[num]
+        
+        if next_col == real_col:
+            # ذهب للعمود الحقيقي
+            if not state["is_broken"]:
+                state["count"] += 1
         else:
-            # ذهب لعموده الحقيقي، ينمسح
-            if escape_tracker[num]["count"] > 0:
-                escape_tracker[num]["is_deleted"] = True
-                escape_tracker[num]["count"] = 0
+            # خرج من العمود الحقيقي، ينمسح
+            state["is_broken"] = True
+            state["count"] = 0
+            
+    # لاحظ: الكود يحسب التتابع، وبمجرد أن يخرج الرقم من عموده، يمسح العداد
+    # ولكن إذا ذهب لعموده مرة أخرى بعد الخروج، هل نعيد التفعيل؟ 
+    # حسب طلبك: "اذا خرج من عموده ينمسح" يعني يبدأ من جديد.
+    # لذلك نحن بحاجة إلى إعادة تعيين is_broken عندما يعود للعمود الحقيقي.
+    
+    # إعادة التحليل لضمان الدقة:
+    tracker = {i: {"count": 0, "is_broken": False} for i in range(37)}
+    for i in range(len(recent) - 1):
+        num = recent[i]
+        next_num = recent[i+1]
+        
+        if num == 0 or next_num == 0: continue
+        
+        real_col = get_column(num)
+        next_col = get_column(next_num)
+        
+        if real_col == 0 or next_col == 0: continue
+        
+        state = tracker[num]
+        
+        if next_col == real_col:
+            state["count"] += 1
+            state["is_broken"] = False # عاد لعموده، يبدأ التفاعل
+        else:
+            # خرج من عموده، ينمسح
+            state["is_broken"] = True
+            state["count"] = 0
 
-    lines.append("\n🚨 <b>الأرقام التي هربت من عمودها الحقيقي (مرتين):</b>")
-    has_escape = False
+    lines = ["🎯 <b>الأرقام التي تبقى في عمودها الحقيقي (مرتين):</b>"]
+    has_data = False
 
-    for num in sorted(TARGET_NUMBERS):
-        if escape_tracker[num]["is_deleted"]: continue
-        if escape_tracker[num]["count"] == 2:
-            has_escape = True
+    for num in sorted(tracker.keys()):
+        if num == 0: continue
+        state = tracker[num]
+        
+        # نعرضه إذا لم ينكسر، وعداده 2
+        if not state["is_broken"] and state["count"] == 2:
+            has_data = True
             real_col = get_column(num)
             real_col_name = get_column_name(real_col)
             real_col_example = get_column_example(real_col)
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): هرب من عموده الحقيقي ({real_col_name}: {real_col_example}) مرتين.")
+            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): بقي في عموده الحقيقي ({real_col_name}: {real_col_example}) مرتين.")
 
-    if not has_escape:
-        lines.append("❌ لا توجد أرقام هربت.")
+    if not has_data:
+        lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
 
     return "\n".join(lines)
 
@@ -259,8 +246,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يعرض الأرقام التي تحب عموداً (مرتين).\n"
-        f"• يعرض الأرقام التي هربت من عمودها الحقيقي (مرتين).\n"
+        f"• يعرض الأرقام التي تبقى في عمودها الحقيقي (مرتين).\n"
+        f"• إذا خرج الرقم من عموده، يُمسح.\n"
         f"• البحث في آخر 250 لفة.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
@@ -306,7 +293,7 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0: 
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    send(chat_id, header + analyze_target_numbers(history))
+    send(chat_id, header + analyze_stays_in_column(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
