@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V344 (Individual Numbers Favorite Column: 2 to 4 times)."""
+"""Roulette bot — V345 (Loyalty to Column: Show at 2, Reset on Next Appearance)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V344"
+BOT_VERSION = "V345"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -109,8 +109,8 @@ def analyze_target_numbers(history: list[int]) -> str:
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
-    # tracker[num][col] = count
-    tracker = {num: Counter() for num in TARGET_NUMBERS}
+    # tracker[num] = {"col": None, "count": 0, "seen": False}
+    tracker = {num: {"col": None, "count": 0, "seen": False} for num in TARGET_NUMBERS}
     
     for i in range(len(recent) - 1):
         num = recent[i]
@@ -121,25 +121,60 @@ def analyze_target_numbers(history: list[int]) -> str:
         if num in TARGET_NUMBERS:
             col = get_column(next_num)
             if col > 0:
-                tracker[num][col] += 1
+                state = tracker[num]
+                if state["col"] == col:
+                    state["count"] += 1
+                else:
+                    state["col"] = col
+                    state["count"] = 1
 
-    lines = ["🎯 <b>الأرقام التي تحب عموداً معيناً (من 2 إلى 4 مرات في آخر 250 لفة):</b>"]
+    lines = ["🎯 <b>الأرقام التي تحب عموداً (مرتين):</b>"]
     has_data = False
 
     for num in sorted(TARGET_NUMBERS):
-        counts = tracker[num]
-        if not counts: continue
+        state = tracker[num]
         
-        # نأخذ العمود المفضل
-        best_col, max_count = counts.most_common(1)[0]
-        
-        # الشرط: من 2 إلى 4
-        if 2 <= max_count <= 4:
-            has_data = True
-            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            col_name = get_column_name(best_col)
-            col_example = get_column_example(best_col)
-            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): يحب العمود {col_name} ({col_example}) - تكرر {max_count} مرات.")
+        # الشرط: مرتين فقط
+        if state["count"] == 2:
+            # نتحقق إذا الرقم طاح بعد المرة الثانية (ينمسح)
+            # نبحث عن موقع آخر مرة وصل فيها للعمود المفضل
+            # وبعدها هل طاح الرقم نفسه؟
+            
+            found_best_idx = -1
+            current_count = 0
+            last_col = None
+            
+            for i in range(len(recent) - 1):
+                n = recent[i]
+                nxt = recent[i+1]
+                
+                if n == 0 or nxt == 0: continue
+                if n == num:
+                    c = get_column(nxt)
+                    if c > 0:
+                        if c == last_col:
+                            current_count += 1
+                        else:
+                            last_col = c
+                            current_count = 1
+                        
+                        if current_count == 2:
+                            found_best_idx = i
+                            break
+            
+            # هل طاح الرقم (num) بعد آخر مرة وصل فيها للعمود المفضل؟
+            is_deleted = False
+            if found_best_idx != -1:
+                # نتحقق من الأرقام بعد هذا الموقع
+                if num in recent[found_best_idx+1:]:
+                    is_deleted = True
+
+            if not is_deleted:
+                has_data = True
+                num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
+                col_name = get_column_name(state["col"])
+                col_example = get_column_example(state["col"])
+                lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): يحب العمود {col_name} ({col_example}) - مرتين.")
 
     if not has_data:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
@@ -219,8 +254,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يحلل الأرقام (4-9) بشكل فردي.\n"
-        f"• يعرض العمود المفضل لكل رقم (من 2 إلى 4 مرات).\n"
+        f"• يعرض الأرقام التي تحب عموداً (مرتين).\n"
+        f"• إذا طاح الرقم مرة أخرى، يُمسح من القائمة.\n"
         f"• البحث في آخر 250 لفة.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
