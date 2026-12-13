@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V355 (Stays in Real Column: 2 times, Reset on Escape)."""
+"""Roulette bot — V356 (Stays in Real Column: 1 time, Reset on Escape)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V355"
+BOT_VERSION = "V356"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -116,57 +116,27 @@ def analyze_stays_in_column(history: list[int]) -> str:
         state = tracker[num]
         
         if next_col == real_col:
-            # ذهب للعمود الحقيقي
-            if not state["is_broken"]:
-                state["count"] += 1
-        else:
-            # خرج من العمود الحقيقي، ينمسح
-            state["is_broken"] = True
-            state["count"] = 0
-            
-    # لاحظ: الكود يحسب التتابع، وبمجرد أن يخرج الرقم من عموده، يمسح العداد
-    # ولكن إذا ذهب لعموده مرة أخرى بعد الخروج، هل نعيد التفعيل؟ 
-    # حسب طلبك: "اذا خرج من عموده ينمسح" يعني يبدأ من جديد.
-    # لذلك نحن بحاجة إلى إعادة تعيين is_broken عندما يعود للعمود الحقيقي.
-    
-    # إعادة التحليل لضمان الدقة:
-    tracker = {i: {"count": 0, "is_broken": False} for i in range(37)}
-    for i in range(len(recent) - 1):
-        num = recent[i]
-        next_num = recent[i+1]
-        
-        if num == 0 or next_num == 0: continue
-        
-        real_col = get_column(num)
-        next_col = get_column(next_num)
-        
-        if real_col == 0 or next_col == 0: continue
-        
-        state = tracker[num]
-        
-        if next_col == real_col:
             state["count"] += 1
-            state["is_broken"] = False # عاد لعموده، يبدأ التفاعل
+            state["is_broken"] = False
         else:
-            # خرج من عموده، ينمسح
             state["is_broken"] = True
             state["count"] = 0
 
-    lines = ["🎯 <b>الأرقام التي تبقى في عمودها الحقيقي (مرتين):</b>"]
+    lines = ["🎯 <b>الأرقام التي تبقى في عمودها الحقيقي (مرة واحدة):</b>"]
     has_data = False
 
     for num in sorted(tracker.keys()):
         if num == 0: continue
         state = tracker[num]
         
-        # نعرضه إذا لم ينكسر، وعداده 2
-        if not state["is_broken"] and state["count"] == 2:
+        # التعديل هنا: مرة واحدة فقط
+        if not state["is_broken"] and state["count"] == 1:
             has_data = True
             real_col = get_column(num)
             real_col_name = get_column_name(real_col)
             real_col_example = get_column_example(real_col)
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): بقي في عموده الحقيقي ({real_col_name}: {real_col_example}) مرتين.")
+            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): بقي في عموده الحقيقي ({real_col_name}: {real_col_example}) مرة واحدة.")
 
     if not has_data:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
@@ -246,7 +216,7 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يعرض الأرقام التي تبقى في عمودها الحقيقي (مرتين).\n"
+        f"• يعرض الأرقام التي تبقى في عمودها الحقيقي (مرة واحدة).\n"
         f"• إذا خرج الرقم من عموده، يُمسح.\n"
         f"• البحث في آخر 250 لفة.\n\n"
         f"<b>الاستخدام:</b>\n"
