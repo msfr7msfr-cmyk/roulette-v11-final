@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V353 (Keep Old + Add New Escape Box)."""
+"""Roulette bot — V354 (Old Report + New Box: Escape from REAL Column)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V353"
+BOT_VERSION = "V354"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -109,7 +109,7 @@ def analyze_target_numbers(history: list[int]) -> str:
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
-    # 1. تحديد العمود المفضل لكل رقم
+    # 1. القسم القديم: الأرقام التي تحب عمودها (مرتين)
     fav_cols = {num: Counter() for num in TARGET_NUMBERS}
     for i in range(len(recent) - 1):
         num = recent[i]
@@ -125,29 +125,6 @@ def analyze_target_numbers(history: list[int]) -> str:
         if counts:
             best_cols[num] = counts.most_common(1)[0][0]
 
-    # 2. تحليل الهروب
-    escape_tracker = {num: {"count": 0, "is_deleted": False} for num in TARGET_NUMBERS}
-    
-    for i in range(len(recent) - 1):
-        num = recent[i]
-        next_num = recent[i+1]
-        
-        if num == 0 or next_num == 0: continue
-        if num not in TARGET_NUMBERS: continue
-        
-        if num in best_cols:
-            target_col = best_cols[num]
-            actual_col = get_column(next_num)
-            
-            if actual_col != target_col:
-                if not escape_tracker[num]["is_deleted"]:
-                    escape_tracker[num]["count"] += 1
-            else:
-                if escape_tracker[num]["count"] > 0:
-                    escape_tracker[num]["is_deleted"] = True
-                    escape_tracker[num]["count"] = 0
-
-    # 3. بناء التقرير (القسم الأول: الأرقام التي تحب عمودها)
     lines = ["🎯 <b>الأرقام التي تحب عموداً معيناً (مرتين فقط):</b>"]
     has_data = False
 
@@ -167,16 +144,42 @@ def analyze_target_numbers(history: list[int]) -> str:
     if not has_data:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
 
-    # 4. القسم الثاني (المربع الجديد: الهروب)
-    lines.append("\n🚨 <b>الأرقام التي هربت من عمودها المفضل (مرتين):</b>")
+    # 2. القسم الجديد: الهروب من العمود الحقيقي (مرتين)
+    escape_tracker = {num: {"count": 0, "is_deleted": False} for num in TARGET_NUMBERS}
+    
+    for i in range(len(recent) - 1):
+        num = recent[i]
+        next_num = recent[i+1]
+        
+        if num == 0 or next_num == 0: continue
+        if num not in TARGET_NUMBERS: continue
+        
+        # العمود الحقيقي للرقم نفسه
+        real_col = get_column(num)
+        next_col = get_column(next_num)
+        
+        if next_col != real_col:
+            # هرب
+            if not escape_tracker[num]["is_deleted"]:
+                escape_tracker[num]["count"] += 1
+        else:
+            # ذهب لعموده الحقيقي، ينمسح
+            if escape_tracker[num]["count"] > 0:
+                escape_tracker[num]["is_deleted"] = True
+                escape_tracker[num]["count"] = 0
+
+    lines.append("\n🚨 <b>الأرقام التي هربت من عمودها الحقيقي (مرتين):</b>")
     has_escape = False
 
     for num in sorted(TARGET_NUMBERS):
         if escape_tracker[num]["is_deleted"]: continue
         if escape_tracker[num]["count"] == 2:
             has_escape = True
+            real_col = get_column(num)
+            real_col_name = get_column_name(real_col)
+            real_col_example = get_column_example(real_col)
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): هرب من عموده المفضل مرتين.")
+            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): هرب من عموده الحقيقي ({real_col_name}: {real_col_example}) مرتين.")
 
     if not has_escape:
         lines.append("❌ لا توجد أرقام هربت.")
@@ -257,7 +260,7 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يعرض الأرقام التي تحب عموداً (مرتين).\n"
-        f"• يعرض الأرقام التي هربت من عمودها (مرتين).\n"
+        f"• يعرض الأرقام التي هربت من عمودها الحقيقي (مرتين).\n"
         f"• البحث في آخر 250 لفة.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
