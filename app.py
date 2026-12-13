@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V350 (Show at 2-4, Delete ONLY on Same Loved Column Hit)."""
+"""Roulette bot — V351 (V344 Exact Logic, but ONLY 2 times)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V350"
+BOT_VERSION = "V351"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -109,8 +109,8 @@ def analyze_target_numbers(history: list[int]) -> str:
     recent = history[-250:] if len(history) >= 250 else history[:]
     last_num = history[-1]
     
-    # tracker[num] = {"fav_col": col, "count": count, "deleted": bool}
-    tracker = {num: {"fav_col": None, "count": 0, "deleted": False} for num in TARGET_NUMBERS}
+    # tracker[num] = Counter({col: count})
+    tracker = {num: Counter() for num in TARGET_NUMBERS}
     
     for i in range(len(recent) - 1):
         num = recent[i]
@@ -121,35 +121,25 @@ def analyze_target_numbers(history: list[int]) -> str:
         if num in TARGET_NUMBERS:
             col = get_column(next_num)
             if col > 0:
-                state = tracker[num]
-                
-                if state["fav_col"] is None:
-                    state["fav_col"] = col
-                    state["count"] = 1
-                elif state["fav_col"] == col:
-                    state["count"] += 1
-                    # إذا وصل لـ 2 أو 3 أو 4، يظل موجود
-                    # ولكن إذا ذهب لنفس العمود بعد أن ظهر، ينمسح
-                    if state["count"] > 1 and not state["deleted"]:
-                        # الشرط الجديد: إذا جاءت مرة أخرى على نفس العمود، ينمسح
-                        state["deleted"] = True
-                else:
-                    # ذهب لعمود آخر، لا ينمسح، يظل كما هو
-                    pass
+                tracker[num][col] += 1
 
-    lines = ["🎯 <b>الأرقام التي تحب عموداً معيناً (من 2 إلى 4 مرات في آخر 250 لفة):</b>"]
+    lines = ["🎯 <b>الأرقام التي تحب عموداً معيناً (مرتين فقط في آخر 250 لفة):</b>"]
     has_data = False
 
     for num in sorted(TARGET_NUMBERS):
-        state = tracker[num]
+        counts = tracker[num]
+        if not counts: continue
         
-        # نعرض الرقم إذا لم ينمسح، وكان عداده من 2 إلى 4
-        if not state["deleted"] and 2 <= state["count"] <= 4:
+        # نأخذ العمود المفضل
+        best_col, max_count = counts.most_common(1)[0]
+        
+        # الشرط: مرتين فقط
+        if max_count == 2:
             has_data = True
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            col_name = get_column_name(state["fav_col"])
-            col_example = get_column_example(state["fav_col"])
-            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): يحب العمود {col_name} ({col_example}) - تكرر {state['count']} مرات.")
+            col_name = get_column_name(best_col)
+            col_example = get_column_example(best_col)
+            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): يحب العمود {col_name} ({col_example}) - تكرر مرتين.")
 
     if not has_data:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
@@ -229,8 +219,7 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يعرض الأرقام التي تحب عموداً (من 2 إلى 4 مرات).\n"
-        f"• إذا طاح الرقم وجاء من نفس العمود المحبوب، يُمسح.\n"
+        f"• يعرض الأرقام التي تحب عموداً (مرتين فقط).\n"
         f"• البحث في آخر 250 لفة.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
