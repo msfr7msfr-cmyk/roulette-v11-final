@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V356 (Stays in Real Column: 1 time, Reset on Escape)."""
+"""Roulette bot — V357 (Strongest Column in 80 Spins: Exactly 2 times)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V356"
+BOT_VERSION = "V357"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -31,7 +31,7 @@ log = logging.getLogger("roulette_bot")
 HTTP = requests.Session()
 
 # ============ WHEEL & CATEGORIES ============
-WHEEL = list(range(37)) 
+WHEEL = list(range(37))
 WHEEL_SIZE = 37
 WHEEL_INDEX = {n: i for i, n in enumerate(WHEEL)}
 RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
@@ -95,52 +95,43 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC ============
-def analyze_stays_in_column(history: list[int]) -> str:
-    recent = history[-250:] if len(history) >= 250 else history[:]
-    last_num = history[-1]
-    
-    # tracker[num] = {"count": 0, "is_broken": False}
-    tracker = {i: {"count": 0, "is_broken": False} for i in range(37)}
-    
-    for i in range(len(recent) - 1):
-        num = recent[i]
-        next_num = recent[i+1]
-        
-        if num == 0 or next_num == 0: continue
-        
-        real_col = get_column(num)
-        next_col = get_column(next_num)
-        
-        if real_col == 0 or next_col == 0: continue
-        
-        state = tracker[num]
-        
-        if next_col == real_col:
-            state["count"] += 1
-            state["is_broken"] = False
-        else:
-            state["is_broken"] = True
-            state["count"] = 0
-
-    lines = ["🎯 <b>الأرقام التي تبقى في عمودها الحقيقي (مرة واحدة):</b>"]
-    has_data = False
-
-    for num in sorted(tracker.keys()):
+def get_lovers(history: list[int]):
+    recent = history[-80:] if len(history) >= 80 else history[:]
+    col_counter = Counter()
+    for num in recent:
         if num == 0: continue
-        state = tracker[num]
-        
-        # التعديل هنا: مرة واحدة فقط
-        if not state["is_broken"] and state["count"] == 1:
-            has_data = True
-            real_col = get_column(num)
-            real_col_name = get_column_name(real_col)
-            real_col_example = get_column_example(real_col)
-            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): بقي في عموده الحقيقي ({real_col_name}: {real_col_example}) مرة واحدة.")
+        col_counter[get_column(num)] += 1
+    if not col_counter:
+        return 0, set(), Counter(), recent
+    top_col = col_counter.most_common(1)[0][0]
+    tracker = Counter()
+    for i in range(len(recent) - 1):
+        num, next_num = recent[i], recent[i+1]
+        if num == 0 or next_num == 0: continue
+        if get_column(next_num) == top_col:
+            tracker[num] += 1
+    lovers = {n for n, c in tracker.items() if c == 2}
+    return top_col, lovers, col_counter, recent
 
-    if not has_data:
+def analyze_strongest_column_lovers(history: list[int]) -> str:
+    top_col, lovers, col_counter, recent = get_lovers(history)
+    last_num = history[-1] if history else None
+    if not col_counter:
+        return "❌ لا توجد بيانات كافية."
+    top_count = col_counter[top_col]
+    col_name = get_column_name(top_col)
+    col_example = get_column_example(top_col)
+    lines = [
+        f"🔥 <b>العمود الأقوى (آخر 80 لفة):</b> {col_name} ({col_example}) - طاح {top_count} مرة.",
+        "",
+        f"🎯 <b>الأرقام التي تحب العمود الأقوى (مرتين فقط):</b>"
+    ]
+    if not lovers:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
-
+    else:
+        for num in sorted(lovers):
+            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
+            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): ذهب للعمود الأقوى مرتين.")
     return "\n".join(lines)
 
 # ============ DATABASE ============
@@ -156,6 +147,15 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS users (chat_id TEXT PRIMARY KEY, history TEXT NOT NULL DEFAULT '[]');
             CREATE TABLE IF NOT EXISTS updates_seen (update_id TEXT PRIMARY KEY, ts INTEGER NOT NULL);
         """)
+        # ترحيل للحقول الجديدة - الثالثة
+        try:
+            c.execute("ALTER TABLE users ADD COLUMN loss_streak INTEGER NOT NULL DEFAULT 0")
+        except Exception:
+            pass
+        try:
+            c.execute("ALTER TABLE users ADD COLUMN pending_col INTEGER NOT NULL DEFAULT 0")
+        except Exception:
+            pass
         c.execute("DELETE FROM updates_seen WHERE ts < ?", (int(time.time()) - 7 * 86400,))
 
 def get_user(chat_id: str) -> dict[str, Any]:
@@ -165,10 +165,13 @@ def get_user(chat_id: str) -> dict[str, Any]:
             c.execute("INSERT INTO users(chat_id) VALUES(?)", (str(chat_id),))
             c.commit()
             row = c.execute("SELECT * FROM users WHERE chat_id=?", (str(chat_id),)).fetchone()
-        return dict(row)
+        d = dict(row)
+        if "loss_streak" not in d: d["loss_streak"] = 0
+        if "pending_col" not in d: d["pending_col"] = 0
+        return d
 
 def save_user(chat_id: str, **vals: Any) -> None:
-    allowed = {"history"}
+    allowed = {"history", "loss_streak", "pending_col"}
     json_f = {"history"}
     fields, params = [], []
     for k, v in vals.items():
@@ -182,7 +185,7 @@ def save_user(chat_id: str, **vals: Any) -> None:
 
 def reset_user(chat_id: str) -> None:
     with connect_db() as c:
-        c.execute("INSERT INTO users(chat_id) VALUES(?) ON CONFLICT(chat_id) DO UPDATE SET history='[]'", (str(chat_id),))
+        c.execute("INSERT INTO users(chat_id) VALUES(?) ON CONFLICT(chat_id) DO UPDATE SET history='[]', loss_streak=0, pending_col=0", (str(chat_id),))
 
 def claim_update(update_id: str) -> bool:
     with connect_db() as c:
@@ -216,9 +219,9 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يعرض الأرقام التي تبقى في عمودها الحقيقي (مرة واحدة).\n"
-        f"• إذا خرج الرقم من عموده، يُمسح.\n"
-        f"• البحث في آخر 250 لفة.\n\n"
+        f"• يحدد العمود الأقوى في آخر 80 لفة.\n"
+        f"• يعرض الأرقام التي تحب هذا العمود (مرتين فقط).\n"
+        f"• ينبهك للثالثة بعد خسارتين.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -226,7 +229,7 @@ def help_text() -> str:
     )
 
 def handle_new_history(chat_id: str, numbers: list[int]) -> None:
-    save_user(chat_id, history=numbers)
+    save_user(chat_id, history=numbers, loss_streak=0, pending_col=0)
     send_reports(chat_id, numbers, is_new=True)
 
 def handle_spin(chat_id: str, update_id: str, number: int) -> None:
@@ -239,8 +242,37 @@ def handle_spin(chat_id: str, update_id: str, number: int) -> None:
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً.")
         return
 
+    loss_streak = int(user.get("loss_streak") or 0)
+    pending_col = int(user.get("pending_col") or 0)
+
+    # 1. تقييم الرهان السابق اذا كان فيه رهان معلق
+    result_msg = ""
+    if pending_col != 0:
+        if number != 0 and get_column(number) == pending_col:
+            result_msg = f"✅ <b>ربح!</b> طاح {number} على العمود {get_column_name(pending_col)}"
+            loss_streak = 0
+        else:
+            loss_streak += 1
+            result_msg = f"❌ <b>خسارة {loss_streak}</b> - طاح {number} مو على العمود"
+        pending_col = 0
+
     history.append(number)
-    save_user(chat_id, history=history)
+    save_user(chat_id, history=history, loss_streak=loss_streak, pending_col=pending_col)
+
+    # 2. هل الرقم الجديد من الأرقام اللي تحب العمود الأقوى؟
+    top_col, lovers, _, _ = get_lovers(history)
+
+    if number in lovers:
+        if loss_streak >= 2:
+            send(chat_id, f"🔥🔥 <b>الثالثة - العب الحين للربح</b>\n\n🎯 طاح {number} وهو من الأرقام اللي تحب العمود الأقوى\n📉 خسرت مرتين قبلها\n💰 الحين حط على العمود {get_column_name(top_col)} ({get_column_example(top_col)})")
+            pending_col = top_col
+        else:
+            send(chat_id, f"🎯 <b>إشارة:</b> طاح {number} وهو من الأرقام اللي تحب العمود الأقوى\n💰 حط على العمود {get_column_name(top_col)}\n📉 سلسلة الخسارة الحالية: {loss_streak}")
+            pending_col = top_col
+        save_user(chat_id, loss_streak=loss_streak, pending_col=pending_col)
+    elif result_msg:
+        send(chat_id, result_msg)
+
     send_reports(chat_id, history, is_new=False, last_num=number)
 
 def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int = None):
@@ -253,17 +285,17 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
         last_num_str = f"<b>{last_num}</b> ({get_color_ar(get_color(last_num))})"
     elif history:
         last_num_str = f"<b>{history[-1]}</b> ({get_color_ar(get_color(history[-1]))})"
-        
+
     header = (
         f"<b>{BOT_VERSION} — اللفة: {last_num}</b>\n"
         f"📚 <b>إجمالي الأرقام المسجلة:</b> {len(history)} لفة\n"
         f"🎯 <b>آخر رقم:</b> {last_num_str}\n\n"
     )
-    
-    if last_num == 0: 
+
+    if last_num == 0:
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    send(chat_id, header + analyze_stays_in_column(history))
+    send(chat_id, header + analyze_strongest_column_lovers(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
