@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V359 (All Columns: 100 Spins + Most + 75%)."""
+"""Roulette bot — V359 (All Columns: 100 Spins + Most + 75% + First/Last Check)."""
 from __future__ import annotations
 
 import hmac
@@ -98,17 +98,12 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 # ============ CORE LOGIC - ALL COLUMNS ============
-# لكل رقم: نلاقي عموده المفضل (العمود اللي يروح له أكثر شي)
-# شرط: راح له مرتين أو أكثر + نسبة 75% وفوق
 def get_lovers(history: list[int]):
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
     col_counter = Counter()
     for num in recent:
         if num == 0: continue
         col_counter[get_column(num)] += 1
-
-    # توزيع كل رقم على الأعمدة الثلاثة
-    # dist[num][col] = كم مرة راح له
     dist = {}
     total = Counter()
     for i in range(len(recent) - 1):
@@ -118,20 +113,16 @@ def get_lovers(history: list[int]):
         if num not in dist:
             dist[num] = {1: 0, 2: 0, 3: 0}
         dist[num][get_column(next_num)] += 1
-
-    lovers = []  # (num, best_col, wins, total, rate)
-    lovers_map = {}  # num -> (best_col, wins, total, rate)
+    lovers = []
+    lovers_map = {}
     for num, d in dist.items():
         tot = total[num]
-        # العمود المفضل = الأكثر ذهاباً
         best_col = max(d, key=lambda k: d[k])
         wins = d[best_col]
         rate = wins / tot if tot else 0
         if wins >= MIN_WINS and rate >= MIN_RATE:
             lovers.append((num, best_col, wins, tot, rate))
             lovers_map[num] = (best_col, wins, tot, rate)
-
-    # ترتيب: الأكثر ربحاً أولاً، بعدها الأعلى نسبة
     lovers.sort(key=lambda x: (x[2], x[4]), reverse=True)
     return lovers, lovers_map, col_counter, recent
 
@@ -148,7 +139,6 @@ def analyze_all_columns(history: list[int]) -> str:
     if not lovers:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
     else:
-        # نجمعهم حسب العمود
         for col in [1, 2, 3]:
             col_lovers = [x for x in lovers if x[1] == col]
             if col_lovers:
@@ -264,10 +254,8 @@ def handle_spin(chat_id: str, update_id: str, number: int) -> None:
     if len(history) < 10:
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً.")
         return
-
     loss_streak = int(user.get("loss_streak") or 0)
     pending_col = int(user.get("pending_col") or 0)
-
     result_msg = ""
     if pending_col != 0:
         if number != 0 and get_column(number) == pending_col:
@@ -277,13 +265,9 @@ def handle_spin(chat_id: str, update_id: str, number: int) -> None:
             loss_streak += 1
             result_msg = f"❌ <b>خسارة {loss_streak}</b> - طاح {number} مو على العمود"
         pending_col = 0
-
     history.append(number)
     save_user(chat_id, history=history, loss_streak=loss_streak, pending_col=pending_col)
-
-    # نحسب العشاق بعد إضافة الرقم الجديد
     _, lovers_map, _, _ = get_lovers(history)
-
     if number in lovers_map:
         best_col, wins, tot, rate = lovers_map[number]
         if loss_streak >= 2:
@@ -295,29 +279,28 @@ def handle_spin(chat_id: str, update_id: str, number: int) -> None:
         save_user(chat_id, loss_streak=loss_streak, pending_col=pending_col)
     elif result_msg:
         send(chat_id, result_msg)
-
     send_reports(chat_id, history, is_new=False, last_num=number)
 
 def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int = None):
     if is_new:
-        send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 إجمالي الأرقام المسجلة: {len(history)} لفة.")
+        first_num = history[0] if history else "-"
+        last_num_v = history[-1] if history else "-"
+        send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 إجمالي الأرقام المسجلة: {len(history)} لفة.\n🔢 أول رقم (الأقدم): <b>{first_num}</b>\n🔢 آخر رقم (الأجدد): <b>{last_num_v}</b>\n\n✅ تأكد: أول رقم لازم يكون الأقدم، وآخر رقم هو آخر لفة طاحت.")
         return
-
     last_num_str = "لا يوجد"
     if last_num is not None:
         last_num_str = f"<b>{last_num}</b> ({get_color_ar(get_color(last_num))})"
     elif history:
         last_num_str = f"<b>{history[-1]}</b> ({get_color_ar(get_color(history[-1]))})"
-
+    first_num_str = f"<b>{history[0]}</b>" if history else "-"
     header = (
         f"<b>{BOT_VERSION} — اللفة: {last_num}</b>\n"
         f"📚 <b>إجمالي الأرقام المسجلة:</b> {len(history)} لفة\n"
+        f"🔢 <b>أول رقم (الأقدم):</b> {first_num_str}\n"
         f"🎯 <b>آخر رقم:</b> {last_num_str}\n\n"
     )
-
     if last_num == 0:
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
-
     send(chat_id, header + analyze_all_columns(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
@@ -333,29 +316,21 @@ def process(message: dict[str, Any], update_id: str) -> None:
     chat_id = str(chat["id"])
     text = (message.get("text") or "").strip()
     if not text: return
-
     if text in ("/start", "/help"):
         if text == "/start": reset_user(chat_id)
         send(chat_id, help_text()); return
-
     user = get_user(chat_id)
     history = json.loads(user["history"])
-
     if text == "/status": handle_status(chat_id, user, history); return
-
     try: numbers = parse_numbers(text)
     except ValueError as e: send(chat_id, f"⚠️ {BOT_VERSION}: {html.escape(str(e))}"); return
-
     if not numbers: return
-
     if len(numbers) >= 10: handle_new_history(chat_id, numbers); return
-
     if len(numbers) == 1:
         if len(history) < 10:
             send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً (10 أرقام أو أكثر).")
             return
         handle_spin(chat_id, update_id, numbers[0]); return
-
     send(chat_id, f"{BOT_VERSION}: أرسل رقماً واحداً، أو سجلاً كاملاً للبدء.")
 
 # ============ WEBHOOK ============
