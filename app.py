@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V358 (Strongest Column in 100 Spins: Most + 75%)."""
+"""Roulette bot — V359 (All Columns: 100 Spins + Most + 75%)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V358"
+BOT_VERSION = "V359"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -97,54 +97,65 @@ def parse_numbers(text: str) -> list[int]:
         raise ValueError(f"خطأ في الرمز: {token}")
     return nums
 
-# ============ CORE LOGIC - 100 SPINS + MOST + 75% ============
+# ============ CORE LOGIC - ALL COLUMNS ============
+# لكل رقم: نلاقي عموده المفضل (العمود اللي يروح له أكثر شي)
+# شرط: راح له مرتين أو أكثر + نسبة 75% وفوق
 def get_lovers(history: list[int]):
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
     col_counter = Counter()
     for num in recent:
         if num == 0: continue
         col_counter[get_column(num)] += 1
-    if not col_counter:
-        return 0, [], Counter(), recent
-    top_col = col_counter.most_common(1)[0][0]
-    tracker = Counter()
+
+    # توزيع كل رقم على الأعمدة الثلاثة
+    # dist[num][col] = كم مرة راح له
+    dist = {}
     total = Counter()
     for i in range(len(recent) - 1):
         num, next_num = recent[i], recent[i+1]
         if num == 0 or next_num == 0: continue
         total[num] += 1
-        if get_column(next_num) == top_col:
-            tracker[num] += 1
-    # القاعدة الجديدة: الأكثر ذهاباً + نسبة 75% وفوق
-    lovers = []
-    for num, wins in tracker.items():
+        if num not in dist:
+            dist[num] = {1: 0, 2: 0, 3: 0}
+        dist[num][get_column(next_num)] += 1
+
+    lovers = []  # (num, best_col, wins, total, rate)
+    lovers_map = {}  # num -> (best_col, wins, total, rate)
+    for num, d in dist.items():
         tot = total[num]
+        # العمود المفضل = الأكثر ذهاباً
+        best_col = max(d, key=lambda k: d[k])
+        wins = d[best_col]
         rate = wins / tot if tot else 0
         if wins >= MIN_WINS and rate >= MIN_RATE:
-            lovers.append((num, wins, tot, rate))
-    # ترتيب: الأكثر ربحاً أولاً، بعدها الأعلى نسبة
-    lovers.sort(key=lambda x: (x[1], x[3]), reverse=True)
-    return top_col, lovers, col_counter, recent
+            lovers.append((num, best_col, wins, tot, rate))
+            lovers_map[num] = (best_col, wins, tot, rate)
 
-def analyze_strongest_column_lovers(history: list[int]) -> str:
-    top_col, lovers, col_counter, recent = get_lovers(history)
+    # ترتيب: الأكثر ربحاً أولاً، بعدها الأعلى نسبة
+    lovers.sort(key=lambda x: (x[2], x[4]), reverse=True)
+    return lovers, lovers_map, col_counter, recent
+
+def analyze_all_columns(history: list[int]) -> str:
+    lovers, _, col_counter, recent = get_lovers(history)
     last_num = history[-1] if history else None
     if not col_counter:
         return "❌ لا توجد بيانات كافية."
-    top_count = col_counter[top_col]
-    col_name = get_column_name(top_col)
-    col_example = get_column_example(top_col)
     lines = [
-        f"🔥 <b>العمود الأقوى (آخر {WINDOW} لفة):</b> {col_name} ({col_example}) - طاح {top_count} مرة.",
+        f"📊 <b>توزيع الأعمدة (آخر {WINDOW} لفة):</b> الأول {col_counter.get(1,0)} - الثاني {col_counter.get(2,0)} - الثالث {col_counter.get(3,0)}",
         "",
-        f"🎯 <b>الأرقام الأكثر ذهاباً للعمود الأقوى (نسبة 75%+):</b>"
+        f"🎯 <b>الأرقام الأكثر ذهاباً لعمودها المفضل (نسبة 75%+):</b>"
     ]
     if not lovers:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
     else:
-        for num, wins, tot, rate in lovers:
-            num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): راح {wins} من {tot} ({int(rate*100)}%).")
+        # نجمعهم حسب العمود
+        for col in [1, 2, 3]:
+            col_lovers = [x for x in lovers if x[1] == col]
+            if col_lovers:
+                lines.append(f"\n<b>— العمود {get_column_name(col)} ({get_column_example(col)}):</b>")
+                for num, best_col, wins, tot, rate in col_lovers:
+                    num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
+                    lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): راح {wins} من {tot} ({int(rate*100)}%).")
     return "\n".join(lines)
 
 # ============ DATABASE ============
@@ -231,8 +242,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يحدد العمود الأقوى في آخر 100 لفة.\n"
-        f"• يعرض الأرقام الأكثر ذهاباً لهذا العمود (نسبة 75%+).\n"
+        f"• يحسب لكل رقم عموده المفضل في آخر 100 لفة.\n"
+        f"• يعرض الأرقام الأكثر ذهاباً لعمودها (نسبة 75%+).\n"
         f"• ينبهك للثالثة بعد خسارتين.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
@@ -270,16 +281,17 @@ def handle_spin(chat_id: str, update_id: str, number: int) -> None:
     history.append(number)
     save_user(chat_id, history=history, loss_streak=loss_streak, pending_col=pending_col)
 
-    top_col, lovers, _, _ = get_lovers(history)
-    lover_nums = [x[0] for x in lovers]
+    # نحسب العشاق بعد إضافة الرقم الجديد
+    _, lovers_map, _, _ = get_lovers(history)
 
-    if number in lover_nums:
+    if number in lovers_map:
+        best_col, wins, tot, rate = lovers_map[number]
         if loss_streak >= 2:
-            send(chat_id, f"🔥🔥 <b>الثالثة - العب الحين للربح</b>\n\n🎯 طاح {number} وهو من الأرقام الأكثر ذهاباً للعمود الأقوى\n📉 خسرت مرتين قبلها\n💰 الحين حط على العمود {get_column_name(top_col)} ({get_column_example(top_col)})")
-            pending_col = top_col
+            send(chat_id, f"🔥🔥 <b>الثالثة - العب الحين للربح</b>\n\n🎯 طاح {number} وهو من الأرقام الأكثر ذهاباً لعموده المفضل\n📉 خسرت مرتين قبلها\n💰 الحين حط على العمود {get_column_name(best_col)} ({get_column_example(best_col)}) - راح له {wins} من {tot} ({int(rate*100)}%)")
+            pending_col = best_col
         else:
-            send(chat_id, f"🎯 <b>إشارة:</b> طاح {number} وهو من الأرقام الأكثر ذهاباً للعمود الأقوى\n💰 حط على العمود {get_column_name(top_col)}\n📉 سلسلة الخسارة الحالية: {loss_streak}")
-            pending_col = top_col
+            send(chat_id, f"🎯 <b>إشارة:</b> طاح {number} وهو من الأرقام الأكثر ذهاباً لعموده المفضل\n💰 حط على العمود {get_column_name(best_col)} ({get_column_example(best_col)}) - راح له {wins} من {tot} ({int(rate*100)}%)\n📉 سلسلة الخسارة الحالية: {loss_streak}")
+            pending_col = best_col
         save_user(chat_id, loss_streak=loss_streak, pending_col=pending_col)
     elif result_msg:
         send(chat_id, result_msg)
@@ -306,7 +318,7 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     if last_num == 0:
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
 
-    send(chat_id, header + analyze_strongest_column_lovers(history))
+    send(chat_id, header + analyze_all_columns(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
