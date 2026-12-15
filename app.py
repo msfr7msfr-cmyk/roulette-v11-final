@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V357 (Strongest Column in 70 Spins: Exactly 2 times)."""
+"""Roulette bot — V358 (Strongest Column in 100 Spins: Most + 75%)."""
 from __future__ import annotations
 
 import hmac
@@ -19,11 +19,14 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V357"
+BOT_VERSION = "V358"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
 PORT = int(os.getenv("PORT", "5000"))
+WINDOW = 100
+MIN_WINS = 2
+MIN_RATE = 0.75
 
 app = Flask(__name__)
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -94,23 +97,33 @@ def parse_numbers(text: str) -> list[int]:
         raise ValueError(f"خطأ في الرمز: {token}")
     return nums
 
-# ============ CORE LOGIC - 70 SPINS ============
+# ============ CORE LOGIC - 100 SPINS + MOST + 75% ============
 def get_lovers(history: list[int]):
-    recent = history[-70:] if len(history) >= 70 else history[:]
+    recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
     col_counter = Counter()
     for num in recent:
         if num == 0: continue
         col_counter[get_column(num)] += 1
     if not col_counter:
-        return 0, set(), Counter(), recent
+        return 0, [], Counter(), recent
     top_col = col_counter.most_common(1)[0][0]
     tracker = Counter()
+    total = Counter()
     for i in range(len(recent) - 1):
         num, next_num = recent[i], recent[i+1]
         if num == 0 or next_num == 0: continue
+        total[num] += 1
         if get_column(next_num) == top_col:
             tracker[num] += 1
-    lovers = {n for n, c in tracker.items() if c == 2}
+    # القاعدة الجديدة: الأكثر ذهاباً + نسبة 75% وفوق
+    lovers = []
+    for num, wins in tracker.items():
+        tot = total[num]
+        rate = wins / tot if tot else 0
+        if wins >= MIN_WINS and rate >= MIN_RATE:
+            lovers.append((num, wins, tot, rate))
+    # ترتيب: الأكثر ربحاً أولاً، بعدها الأعلى نسبة
+    lovers.sort(key=lambda x: (x[1], x[3]), reverse=True)
     return top_col, lovers, col_counter, recent
 
 def analyze_strongest_column_lovers(history: list[int]) -> str:
@@ -122,16 +135,16 @@ def analyze_strongest_column_lovers(history: list[int]) -> str:
     col_name = get_column_name(top_col)
     col_example = get_column_example(top_col)
     lines = [
-        f"🔥 <b>العمود الأقوى (آخر 70 لفة):</b> {col_name} ({col_example}) - طاح {top_count} مرة.",
+        f"🔥 <b>العمود الأقوى (آخر {WINDOW} لفة):</b> {col_name} ({col_example}) - طاح {top_count} مرة.",
         "",
-        f"🎯 <b>الأرقام التي تحب العمود الأقوى (مرتين فقط):</b>"
+        f"🎯 <b>الأرقام الأكثر ذهاباً للعمود الأقوى (نسبة 75%+):</b>"
     ]
     if not lovers:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
     else:
-        for num in sorted(lovers):
+        for num, wins, tot, rate in lovers:
             num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): ذهب للعمود الأقوى مرتين.")
+            lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): راح {wins} من {tot} ({int(rate*100)}%).")
     return "\n".join(lines)
 
 # ============ DATABASE ============
@@ -218,8 +231,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يحدد العمود الأقوى في آخر 70 لفة.\n"
-        f"• يعرض الأرقام التي تحب هذا العمود (مرتين فقط).\n"
+        f"• يحدد العمود الأقوى في آخر 100 لفة.\n"
+        f"• يعرض الأرقام الأكثر ذهاباً لهذا العمود (نسبة 75%+).\n"
         f"• ينبهك للثالثة بعد خسارتين.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
@@ -258,13 +271,14 @@ def handle_spin(chat_id: str, update_id: str, number: int) -> None:
     save_user(chat_id, history=history, loss_streak=loss_streak, pending_col=pending_col)
 
     top_col, lovers, _, _ = get_lovers(history)
+    lover_nums = [x[0] for x in lovers]
 
-    if number in lovers:
+    if number in lover_nums:
         if loss_streak >= 2:
-            send(chat_id, f"🔥🔥 <b>الثالثة - العب الحين للربح</b>\n\n🎯 طاح {number} وهو من الأرقام اللي تحب العمود الأقوى\n📉 خسرت مرتين قبلها\n💰 الحين حط على العمود {get_column_name(top_col)} ({get_column_example(top_col)})")
+            send(chat_id, f"🔥🔥 <b>الثالثة - العب الحين للربح</b>\n\n🎯 طاح {number} وهو من الأرقام الأكثر ذهاباً للعمود الأقوى\n📉 خسرت مرتين قبلها\n💰 الحين حط على العمود {get_column_name(top_col)} ({get_column_example(top_col)})")
             pending_col = top_col
         else:
-            send(chat_id, f"🎯 <b>إشارة:</b> طاح {number} وهو من الأرقام اللي تحب العمود الأقوى\n💰 حط على العمود {get_column_name(top_col)}\n📉 سلسلة الخسارة الحالية: {loss_streak}")
+            send(chat_id, f"🎯 <b>إشارة:</b> طاح {number} وهو من الأرقام الأكثر ذهاباً للعمود الأقوى\n💰 حط على العمود {get_column_name(top_col)}\n📉 سلسلة الخسارة الحالية: {loss_streak}")
             pending_col = top_col
         save_user(chat_id, loss_streak=loss_streak, pending_col=pending_col)
     elif result_msg:
