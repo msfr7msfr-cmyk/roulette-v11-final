@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V361 (All Columns: 200 Spins + 4 Wins + 75% + First/Last Check)."""
+"""Roulette bot — V362 (Avoid Zero: 200 Spins + 0 to a Column)."""
 from __future__ import annotations
 
 import hmac
@@ -19,14 +19,14 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V361"
+BOT_VERSION = "V362"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
 PORT = int(os.getenv("PORT", "5000"))
 WINDOW = 200
-MIN_WINS = 4
-MIN_RATE = 0.75
+MIN_TOTAL = 3  # لازم الرقم يطيح 3 مرات وفوق
+AVOID_COUNT = 0  # لازم صفر بالضبط
 
 app = Flask(__name__)
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -35,8 +35,6 @@ HTTP = requests.Session()
 
 # ============ WHEEL & CATEGORIES ============
 WHEEL = list(range(37))
-WHEEL_SIZE = 37
-WHEEL_INDEX = {n: i for i, n in enumerate(WHEEL)}
 RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
 BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33, 35}
 
@@ -68,6 +66,9 @@ def get_column_example(c: int) -> str:
     if c == 3: return "3, 6, 9"
     return ""
 
+def get_other_columns(avoid_col: int) -> list[int]:
+    return [c for c in [1, 2, 3] if c != avoid_col]
+
 # ============ PARSING ============
 def parse_numbers(text: str) -> list[int]:
     normalized = "".join(
@@ -97,8 +98,8 @@ def parse_numbers(text: str) -> list[int]:
         raise ValueError(f"خطأ في الرمز: {token}")
     return nums
 
-# ============ CORE LOGIC - ALL COLUMNS / 200 / 4 WINS ============
-def get_lovers(history: list[int]):
+# ============ CORE LOGIC - AVOID ZERO ============
+def get_avoiders(history: list[int]):
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
     col_counter = Counter()
     for num in recent:
@@ -113,39 +114,36 @@ def get_lovers(history: list[int]):
         if num not in dist:
             dist[num] = {1: 0, 2: 0, 3: 0}
         dist[num][get_column(next_num)] += 1
-    lovers = []
-    lovers_map = {}
+    avoiders = []  # (num, avoid_col, total, dist)
+    avoiders_map = {}  # num -> list of avoid_cols
     for num, d in dist.items():
         tot = total[num]
-        best_col = max(d, key=lambda k: d[k])
-        wins = d[best_col]
-        rate = wins / tot if tot else 0
-        if wins >= MIN_WINS and rate >= MIN_RATE:
-            lovers.append((num, best_col, wins, tot, rate))
-            lovers_map[num] = (best_col, wins, tot, rate)
-    lovers.sort(key=lambda x: (x[2], x[4]), reverse=True)
-    return lovers, lovers_map, col_counter, recent
+        if tot < MIN_TOTAL: continue
+        avoids = [c for c in [1, 2, 3] if d[c] == AVOID_COUNT]
+        if avoids:
+            for av in avoids:
+                avoiders.append((num, av, tot, dict(d)))
+            avoiders_map[num] = avoids
+    # الأقوى أولاً: أكبر total
+    avoiders.sort(key=lambda x: x[2], reverse=True)
+    return avoiders, avoiders_map, col_counter, recent
 
-def analyze_all_columns(history: list[int]) -> str:
-    lovers, _, col_counter, recent = get_lovers(history)
-    last_num = history[-1] if history else None
+def analyze_avoiders(history: list[int]) -> str:
+    avoiders, _, col_counter, recent = get_avoiders(history)
     if not col_counter:
         return "❌ لا توجد بيانات كافية."
     lines = [
         f"📊 <b>توزيع الأعمدة (آخر {WINDOW} لفة):</b> الأول {col_counter.get(1,0)} - الثاني {col_counter.get(2,0)} - الثالث {col_counter.get(3,0)}",
         "",
-        f"🎯 <b>الأرقام الأكثر ذهاباً لعمودها المفضل (4+ ربحات، نسبة 75%+):</b>"
+        f"🚫 <b>أرقام لا تذهب لعمود معين (0 بالضبط، 3+ مرات):</b>"
     ]
-    if not lovers:
-        lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
+    if not avoiders:
+        lines.append("❌ لا توجد أرقام تتجنب عموداً حالياً.")
     else:
-        for col in [1, 2, 3]:
-            col_lovers = [x for x in lovers if x[1] == col]
-            if col_lovers:
-                lines.append(f"\n<b>— العمود {get_column_name(col)} ({get_column_example(col)}):</b>")
-                for num, best_col, wins, tot, rate in col_lovers:
-                    num_str = f"🟢 <b>{num}</b> (طاح الآن)" if num == last_num else f"<b>{num}</b>"
-                    lines.append(f"• الرقم {num_str} ({get_color_ar(get_color(num))}): راح {wins} من {tot} ({int(rate*100)}%).")
+        for num, av, tot, d in avoiders:
+            others = get_other_columns(av)
+            others_txt = " + ".join([f"{get_column_name(c)} ({get_column_example(c)})" for c in others])
+            lines.append(f"• الرقم <b>{num}</b> ({get_color_ar(get_color(num))}): ما راح للعمود {get_column_name(av)} أبداً - <b>0 من {tot}</b> - راح: الأول {d[1]} - الثاني {d[2]} - الثالث {d[3]} - العب على: {others_txt}")
     return "\n".join(lines)
 
 # ============ DATABASE ============
@@ -166,7 +164,7 @@ def init_db() -> None:
         except Exception:
             pass
         try:
-            c.execute("ALTER TABLE users ADD COLUMN pending_col INTEGER NOT NULL DEFAULT 0")
+            c.execute("ALTER TABLE users ADD COLUMN pending_avoid INTEGER NOT NULL DEFAULT 0")
         except Exception:
             pass
         c.execute("DELETE FROM updates_seen WHERE ts < ?", (int(time.time()) - 7 * 86400,))
@@ -180,11 +178,11 @@ def get_user(chat_id: str) -> dict[str, Any]:
             row = c.execute("SELECT * FROM users WHERE chat_id=?", (str(chat_id),)).fetchone()
         d = dict(row)
         if "loss_streak" not in d: d["loss_streak"] = 0
-        if "pending_col" not in d: d["pending_col"] = 0
+        if "pending_avoid" not in d: d["pending_avoid"] = 0
         return d
 
 def save_user(chat_id: str, **vals: Any) -> None:
-    allowed = {"history", "loss_streak", "pending_col"}
+    allowed = {"history", "loss_streak", "pending_avoid"}
     json_f = {"history"}
     fields, params = [], []
     for k, v in vals.items():
@@ -198,7 +196,7 @@ def save_user(chat_id: str, **vals: Any) -> None:
 
 def reset_user(chat_id: str) -> None:
     with connect_db() as c:
-        c.execute("INSERT INTO users(chat_id) VALUES(?) ON CONFLICT(chat_id) DO UPDATE SET history='[]', loss_streak=0, pending_col=0", (str(chat_id),))
+        c.execute("INSERT INTO users(chat_id) VALUES(?) ON CONFLICT(chat_id) DO UPDATE SET history='[]', loss_streak=0, pending_avoid=0", (str(chat_id),))
 
 def claim_update(update_id: str) -> bool:
     with connect_db() as c:
@@ -232,9 +230,9 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يحسب لكل رقم عموده المفضل في آخر 200 لفة.\n"
-        f"• يعرض الأرقام الأكثر ذهاباً لعمودها (4+ ربحات، نسبة 75%+).\n"
-        f"• ينبهك للثالثة بعد خسارتين.\n\n"
+        f"• يحسب لكل رقم العمود اللي ما راح له أبداً (0 بالضبط) في آخر 200 لفة.\n"
+        f"• الشرط: الرقم طاح 3+ مرات، و 0 لعمود معين.\n"
+        f"• اذا طاح الرقم، لا تلعب على عموده الصفر، العب على العمودين الثانيين.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -242,7 +240,7 @@ def help_text() -> str:
     )
 
 def handle_new_history(chat_id: str, numbers: list[int]) -> None:
-    save_user(chat_id, history=numbers, loss_streak=0, pending_col=0)
+    save_user(chat_id, history=numbers, loss_streak=0, pending_avoid=0)
     send_reports(chat_id, numbers, is_new=True)
 
 def handle_spin(chat_id: str, update_id: str, number: int) -> None:
@@ -255,28 +253,29 @@ def handle_spin(chat_id: str, update_id: str, number: int) -> None:
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً.")
         return
     loss_streak = int(user.get("loss_streak") or 0)
-    pending_col = int(user.get("pending_col") or 0)
+    pending_avoid = int(user.get("pending_avoid") or 0)
     result_msg = ""
-    if pending_col != 0:
-        if number != 0 and get_column(number) == pending_col:
-            result_msg = f"✅ <b>ربح!</b> طاح {number} على العمود {get_column_name(pending_col)}"
+    if pending_avoid != 0:
+        # كنا لاعبين على العمودين غير المتجنب، نربح اذا اللي طاح مو على العمود المتجنب
+        if number != 0 and get_column(number) != pending_avoid:
+            result_msg = f"✅ <b>ربح!</b> طاح {number} مو على العمود المتجنب {get_column_name(pending_avoid)}"
             loss_streak = 0
         else:
             loss_streak += 1
-            result_msg = f"❌ <b>خسارة {loss_streak}</b> - طاح {number} مو على العمود"
-        pending_col = 0
+            result_msg = f"❌ <b>خسارة {loss_streak}</b> - طاح {number} على العمود المتجنب {get_column_name(pending_avoid)} - انكسر الصفر!"
+        pending_avoid = 0
     history.append(number)
-    save_user(chat_id, history=history, loss_streak=loss_streak, pending_col=pending_col)
-    _, lovers_map, _, _ = get_lovers(history)
-    if number in lovers_map:
-        best_col, wins, tot, rate = lovers_map[number]
-        if loss_streak >= 2:
-            send(chat_id, f"🔥🔥 <b>الثالثة - العب الحين للربح</b>\n\n🎯 طاح {number} وهو من الأرقام الأكثر ذهاباً لعموده المفضل\n📉 خسرت مرتين قبلها\n💰 الحين حط على العمود {get_column_name(best_col)} ({get_column_example(best_col)}) - راح له {wins} من {tot} ({int(rate*100)}%)")
-            pending_col = best_col
-        else:
-            send(chat_id, f"🎯 <b>إشارة:</b> طاح {number} وهو من الأرقام الأكثر ذهاباً لعموده المفضل\n💰 حط على العمود {get_column_name(best_col)} ({get_column_example(best_col)}) - راح له {wins} من {tot} ({int(rate*100)}%)\n📉 سلسلة الخسارة الحالية: {loss_streak}")
-            pending_col = best_col
-        save_user(chat_id, loss_streak=loss_streak, pending_col=pending_col)
+    save_user(chat_id, history=history, loss_streak=loss_streak, pending_avoid=pending_avoid)
+    _, avoiders_map, _, _ = get_avoiders(history)
+    if number in avoiders_map:
+        avoids = avoiders_map[number]
+        # اذا يتجنب أكثر من عمود، ناخذ أول واحد
+        av = avoids[0]
+        others = get_other_columns(av)
+        others_txt = " + ".join([f"{get_column_name(c)} ({get_column_example(c)})" for c in others])
+        send(chat_id, f"🚫 <b>إشارة لا تذهب:</b> طاح {number} وهو ما راح للعمود {get_column_name(av)} أبداً - <b>0</b>\n⛔ <b>لا تلعب على:</b> العمود {get_column_name(av)}\n✅ <b>العب على:</b> {others_txt}\n📉 سلسلة الخسارة الحالية: {loss_streak}")
+        pending_avoid = av
+        save_user(chat_id, loss_streak=loss_streak, pending_avoid=pending_avoid)
     elif result_msg:
         send(chat_id, result_msg)
     send_reports(chat_id, history, is_new=False, last_num=number)
@@ -301,7 +300,7 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
     )
     if last_num == 0:
         header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
-    send(chat_id, header + analyze_all_columns(history))
+    send(chat_id, header + analyze_avoiders(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
