@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V360 (All Columns: 150 Spins + 3 Wins + 75% + First/Last Check)."""
+"""Roulette bot — V361 (All Columns: 200 Spins + 4 Wins + 75% + First/Last Check)."""
 from __future__ import annotations
 
 import hmac
@@ -19,13 +19,13 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V360"
+BOT_VERSION = "V361"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
 PORT = int(os.getenv("PORT", "5000"))
-WINDOW = 150
-MIN_WINS = 3
+WINDOW = 200
+MIN_WINS = 4
 MIN_RATE = 0.75
 
 app = Flask(__name__)
@@ -97,7 +97,7 @@ def parse_numbers(text: str) -> list[int]:
         raise ValueError(f"خطأ في الرمز: {token}")
     return nums
 
-# ============ CORE LOGIC - ALL COLUMNS / 150 / 3 WINS ============
+# ============ CORE LOGIC - ALL COLUMNS / 200 / 4 WINS ============
 def get_lovers(history: list[int]):
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
     col_counter = Counter()
@@ -134,7 +134,7 @@ def analyze_all_columns(history: list[int]) -> str:
     lines = [
         f"📊 <b>توزيع الأعمدة (آخر {WINDOW} لفة):</b> الأول {col_counter.get(1,0)} - الثاني {col_counter.get(2,0)} - الثالث {col_counter.get(3,0)}",
         "",
-        f"🎯 <b>الأرقام الأكثر ذهاباً لعمودها المفضل (3+ ربحات، نسبة 75%+):</b>"
+        f"🎯 <b>الأرقام الأكثر ذهاباً لعمودها المفضل (4+ ربحات، نسبة 75%+):</b>"
     ]
     if not lovers:
         lines.append("❌ لا توجد أرقام تطابق الشروط حالياً.")
@@ -232,8 +232,8 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يحسب لكل رقم عموده المفضل في آخر 150 لفة.\n"
-        f"• يعرض الأرقام الأكثر ذهاباً لعمودها (3+ ربحات، نسبة 75%+).\n"
+        f"• يحسب لكل رقم عموده المفضل في آخر 200 لفة.\n"
+        f"• يعرض الأرقام الأكثر ذهاباً لعمودها (4+ ربحات، نسبة 75%+).\n"
         f"• ينبهك للثالثة بعد خسارتين.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
