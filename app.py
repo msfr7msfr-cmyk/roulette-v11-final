@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V357 (Strongest Column in 80 Spins: Exactly 2 times)."""
+"""Roulette bot — V357 (Strongest Column in 70 Spins: Exactly 2 times)."""
 from __future__ import annotations
 
 import hmac
@@ -94,9 +94,9 @@ def parse_numbers(text: str) -> list[int]:
         raise ValueError(f"خطأ في الرمز: {token}")
     return nums
 
-# ============ CORE LOGIC ============
+# ============ CORE LOGIC - 70 SPINS ============
 def get_lovers(history: list[int]):
-    recent = history[-80:] if len(history) >= 80 else history[:]
+    recent = history[-70:] if len(history) >= 70 else history[:]
     col_counter = Counter()
     for num in recent:
         if num == 0: continue
@@ -122,7 +122,7 @@ def analyze_strongest_column_lovers(history: list[int]) -> str:
     col_name = get_column_name(top_col)
     col_example = get_column_example(top_col)
     lines = [
-        f"🔥 <b>العمود الأقوى (آخر 80 لفة):</b> {col_name} ({col_example}) - طاح {top_count} مرة.",
+        f"🔥 <b>العمود الأقوى (آخر 70 لفة):</b> {col_name} ({col_example}) - طاح {top_count} مرة.",
         "",
         f"🎯 <b>الأرقام التي تحب العمود الأقوى (مرتين فقط):</b>"
     ]
@@ -147,7 +147,6 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS users (chat_id TEXT PRIMARY KEY, history TEXT NOT NULL DEFAULT '[]');
             CREATE TABLE IF NOT EXISTS updates_seen (update_id TEXT PRIMARY KEY, ts INTEGER NOT NULL);
         """)
-        # ترحيل للحقول الجديدة - الثالثة
         try:
             c.execute("ALTER TABLE users ADD COLUMN loss_streak INTEGER NOT NULL DEFAULT 0")
         except Exception:
@@ -219,7 +218,7 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يحدد العمود الأقوى في آخر 80 لفة.\n"
+        f"• يحدد العمود الأقوى في آخر 70 لفة.\n"
         f"• يعرض الأرقام التي تحب هذا العمود (مرتين فقط).\n"
         f"• ينبهك للثالثة بعد خسارتين.\n\n"
         f"<b>الاستخدام:</b>\n"
@@ -245,7 +244,6 @@ def handle_spin(chat_id: str, update_id: str, number: int) -> None:
     loss_streak = int(user.get("loss_streak") or 0)
     pending_col = int(user.get("pending_col") or 0)
 
-    # 1. تقييم الرهان السابق اذا كان فيه رهان معلق
     result_msg = ""
     if pending_col != 0:
         if number != 0 and get_column(number) == pending_col:
@@ -259,7 +257,6 @@ def handle_spin(chat_id: str, update_id: str, number: int) -> None:
     history.append(number)
     save_user(chat_id, history=history, loss_streak=loss_streak, pending_col=pending_col)
 
-    # 2. هل الرقم الجديد من الأرقام اللي تحب العمود الأقوى؟
     top_col, lovers, _, _ = get_lovers(history)
 
     if number in lovers:
