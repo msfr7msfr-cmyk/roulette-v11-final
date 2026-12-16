@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V365 (200 Spins, No Last 10)."""
+"""Roulette bot — V365 (200 Spins, No Last 10, 4+)."""
 from __future__ import annotations
 
 import hmac
@@ -24,8 +24,8 @@ TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
 PORT = int(os.getenv("PORT", "5000"))
-WINDOW = 200  # رجعنا لـ 200
-MIN_TOTAL = 3
+WINDOW = 200
+MIN_TOTAL = 4
 AVOID_COUNT = 0
 
 app = Flask(__name__)
@@ -138,7 +138,7 @@ def analyze_avoiders(history: list[int]) -> str:
     lines = [
         f"📊 <b>توزيع الأعمدة (آخر {WINDOW} لفة):</b> الأول {col_counter.get(1,0)} - الثاني {col_counter.get(2,0)} - الثالث {col_counter.get(3,0)}",
         "",
-        f"🚫 <b>أرقام لا تذهب لعمود معين (0 بالضبط، 3+ مرات):</b>"
+        f"🚫 <b>أرقام لا تذهب لعمود معين (0 بالضبط، 4+ مرات):</b>"
     ]
     if not avoiders:
         lines.append("❌ لا توجد أرقام تتجنب عموداً حالياً.")
@@ -147,7 +147,6 @@ def analyze_avoiders(history: list[int]) -> str:
             others = get_other_columns([av])
             others_txt = " + ".join([f"{get_column_name(c)} ({get_column_example(c)})" for c in others])
             lines.append(f"{format_number_with_line(num)}\n• ما راح للعمود {get_column_name(av)} أبداً - <b>0 من {tot}</b> - راح: الأول {d[1]} - الثاني {d[2]} - الثالث {d[3]}\n• العب على: {others_txt}\n")
-    # تم حذف قسم آخر 10 أرقام مرتبة
     return "\n".join(lines)
 
 def connect_db() -> sqlite3.Connection:
@@ -159,8 +158,8 @@ def init_db() -> None:
     with connect_db() as c:
         c.execute("PRAGMA journal_mode=WAL;")
         c.executescript("""
-            CREATE TABLE IF NOT EXISTS users (chat_id TEXT PRIMARY KEY, history TEXT NOT NULL DEFAULT '[]');
-            CREATE TABLE IF NOT EXISTS updates_seen (update_id TEXT PRIMARY KEY, ts INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS users (chat_id TEXT PRIMARY KEY, history TEXT NOT NULL DEFAULT '[]');
+        CREATE TABLE IF NOT EXISTS updates_seen (update_id TEXT PRIMARY KEY, ts INTEGER NOT NULL);
         """)
         try: c.execute("ALTER TABLE users ADD COLUMN loss_streak INTEGER NOT NULL DEFAULT 0")
         except Exception: pass
@@ -226,7 +225,7 @@ def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
         f"• يحسب لكل رقم العمود اللي ما راح له أبداً (0 بالضبط) في آخر 200 لفة.\n"
-        f"• الشرط: الرقم طاح 3+ مرات، و 0 لعمود معين.\n"
+        f"• الشرط: الرقم طاح 4+ مرات، و 0 لعمود معين.\n"
         f"• اذا طاح الرقم، لا تلعب على عموده الصفر، العب على العمودين الثانيين.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
@@ -261,7 +260,7 @@ def handle_spin(chat_id: str, update_id: str, number: int) -> None:
             loss_streak += 1
             av_txt = " + ".join([get_column_name(c) for c in pending_avoid])
             msgs.append(f"❌ <b>خسارة {loss_streak}</b> - طاح {number} على العمود المتجنب {av_txt} - انكسر الصفر!")
-        pending_avoid = []
+            pending_avoid = []
     history.append(number)
     save_user(chat_id, history=history, loss_streak=loss_streak, pending_avoid=pending_avoid)
     _, avoiders_map, _, _ = get_avoiders(history)
