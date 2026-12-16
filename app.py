@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V364 (150 Spins + Red/Blue Lines)."""
+"""Roulette bot — V365 (200 Spins, No Last 10)."""
 from __future__ import annotations
 
 import hmac
@@ -19,12 +19,12 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V364"
+BOT_VERSION = "V365"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
 PORT = int(os.getenv("PORT", "5000"))
-WINDOW = 150  # غيرناه من 200 لـ 150
+WINDOW = 200  # رجعنا لـ 200
 MIN_TOTAL = 3
 AVOID_COUNT = 0
 
@@ -47,7 +47,6 @@ def get_color_ar(c: str) -> str:
     return "🟢 صفر"
 
 def get_color_line(n: int) -> str:
-    # خط أحمر للأحمر، خط أزرق للأسود، خط أخضر للصفر
     if n in RED_NUMBERS: return "🔴🔴🔴🔴🔴🔴🔴🔴"
     if n in BLACK_NUMBERS: return "🔵🔵🔵🔵🔵🔵🔵🔵"
     return "🟢🟢🟢🟢🟢🟢🟢🟢"
@@ -74,7 +73,6 @@ def get_other_columns(avoid_cols: list[int]) -> list[int]:
     return [c for c in [1, 2, 3] if c not in avoid_cols]
 
 def format_number_with_line(n: int) -> str:
-    # ترتيب الرقم مع لونه وخطه
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
 def parse_numbers(text: str) -> list[int]:
@@ -148,14 +146,8 @@ def analyze_avoiders(history: list[int]) -> str:
         for num, av, tot, d in avoiders:
             others = get_other_columns([av])
             others_txt = " + ".join([f"{get_column_name(c)} ({get_column_example(c)})" for c in others])
-            # ترتيب + خط ملون حسب لون الرقم
             lines.append(f"{format_number_with_line(num)}\n• ما راح للعمود {get_column_name(av)} أبداً - <b>0 من {tot}</b> - راح: الأول {d[1]} - الثاني {d[2]} - الثالث {d[3]}\n• العب على: {others_txt}\n")
-    # آخر 10 أرقام مرتبة مع خطوط ملونة
-    last10 = recent[-10:] if recent else []
-    if last10:
-        lines.append("📋 <b>آخر 10 أرقام مرتبة:</b>")
-        for n in reversed(last10):
-            lines.append(f"{get_color_ar(get_color(n))} <b>{n}</b> - عمود {get_column_name(get_column(n)) if n != 0 else 'صفر'}\n{get_color_line(n)}")
+    # تم حذف قسم آخر 10 أرقام مرتبة
     return "\n".join(lines)
 
 def connect_db() -> sqlite3.Connection:
@@ -233,7 +225,7 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يحسب لكل رقم العمود اللي ما راح له أبداً (0 بالضبط) في آخر 150 لفة.\n"
+        f"• يحسب لكل رقم العمود اللي ما راح له أبداً (0 بالضبط) في آخر 200 لفة.\n"
         f"• الشرط: الرقم طاح 3+ مرات، و 0 لعمود معين.\n"
         f"• اذا طاح الرقم، لا تلعب على عموده الصفر، العب على العمودين الثانيين.\n\n"
         f"<b>الاستخدام:</b>\n"
