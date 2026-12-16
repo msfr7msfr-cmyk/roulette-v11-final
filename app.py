@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V365 (200 Spins, No Last 10, 4+)."""
+"""Roulette bot — V365 (250 Spins, No Last 10, 4+)."""
 from __future__ import annotations
 
 import hmac
@@ -24,7 +24,7 @@ TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
 PORT = int(os.getenv("PORT", "5000"))
-WINDOW = 200
+WINDOW = 250
 MIN_TOTAL = 4
 AVOID_COUNT = 0
 
@@ -43,12 +43,12 @@ def get_color(n: int):
 
 def get_color_ar(c: str) -> str:
     if c == "RED": return "🔴 أحمر"
-    if c == "BLACK": return "🔵 أزرق"
+    if c == "BLACK": return "⚫ أسود"
     return "🟢 صفر"
 
 def get_color_line(n: int) -> str:
     if n in RED_NUMBERS: return "🔴🔴🔴🔴🔴🔴🔴🔴"
-    if n in BLACK_NUMBERS: return "🔵🔵🔵🔵🔵🔵🔵🔵"
+    if n in BLACK_NUMBERS: return "⚫⚫⚫⚫⚫⚫⚫⚫"
     return "🟢🟢🟢🟢🟢🟢🟢🟢"
 
 def get_column(n: int) -> int:
@@ -224,7 +224,7 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يحسب لكل رقم العمود اللي ما راح له أبداً (0 بالضبط) في آخر 200 لفة.\n"
+        f"• يحسب لكل رقم العمود اللي ما راح له أبداً (0 بالضبط) في آخر {WINDOW} لفة.\n"
         f"• الشرط: الرقم طاح 4+ مرات، و 0 لعمود معين.\n"
         f"• اذا طاح الرقم، لا تلعب على عموده الصفر، العب على العمودين الثانيين.\n\n"
         f"<b>الاستخدام:</b>\n"
