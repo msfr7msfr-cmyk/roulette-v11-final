@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V365 (250 Spins, No Last 10, 4+)."""
+"""Roulette bot — V365 (250 Spins, No Last 10, 4+, No Win Msg)."""
 from __future__ import annotations
 
 import hmac
@@ -254,8 +254,9 @@ def handle_spin(chat_id: str, update_id: str, number: int) -> None:
     msgs = []
     if pending_avoid:
         if number != 0 and get_column(number) not in pending_avoid:
-            msgs.append(f"✅ <b>ربح!</b> طاح {number} مو على العمود المتجنب")
+            # تم مسح رسالة الربح - يصفر السلسلة بدون رسالة
             loss_streak = 0
+            pending_avoid = []
         else:
             loss_streak += 1
             av_txt = " + ".join([get_column_name(c) for c in pending_avoid])
