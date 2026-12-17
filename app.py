@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V369 (250 Spins, 1 Only, Same Shape as V365)."""
+"""Roulette bot — V370 (250 Spins, 1 Only + Green Alert)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V369"
+BOT_VERSION = "V370"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -27,6 +27,8 @@ PORT = int(os.getenv("PORT", "5000"))
 WINDOW = 250
 MIN_TOTAL = 4
 AVOID_COUNT = 1
+# حط يوزرك هنا بدون @ عشان البوت يسحبك بالمنشن، مثال: "yourname"
+MENTION_USER = os.getenv("MENTION_USER", "").strip()
 
 app = Flask(__name__)
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -79,6 +81,8 @@ def parse_numbers(text: str) -> list[int]:
     normalized = "".join(
         str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text
     ).strip()
+    # شيل علامة الخضرا من التحليل العادي
+    normalized = re.sub(r"[xX\*🟢]", " ", normalized)
     tokens = [t for t in re.split(r"[\s,;،؛|]+", normalized) if t]
     nums: list[int] = []
     for token in tokens:
@@ -102,6 +106,21 @@ def parse_numbers(text: str) -> list[int]:
                 nums.extend(chunk); continue
         raise ValueError(f"خطأ في الرمز: {token}")
     return nums
+
+def parse_green(text: str) -> list[int]:
+    # يكشف: 28x - 28X - 28* - 28🟢 - 28 100x
+    greens = []
+    # 28x
+    for m in re.finditer(r"(\d{1,2})\s*[xX\*🟢]", text):
+        n = int(m.group(1))
+        if 0 <= n <= 36:
+            greens.append(n)
+    # 28 100x - الرقم قبل 100x
+    for m in re.finditer(r"(\d{1,2})\s+\d+\s*[xX]", text):
+        n = int(m.group(1))
+        if 0 <= n <= 36 and n not in greens:
+            greens.append(n)
+    return greens
 
 def get_avoiders(history: list[int]):
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
@@ -227,17 +246,28 @@ def help_text() -> str:
         f"• يحسب لكل رقم العمود اللي راح له مرة واحدة فقط (1 بالضبط) في آخر {WINDOW} لفة.\n"
         f"• الشرط: الرقم طاح 4+ مرات، و 1 لعمود معين.\n"
         f"• اذا طاح الرقم، لا تلعب على عموده اللي راح له مرة وحدة، العب على العمودين الثانيين.\n\n"
+        f"<b>العلامة الخضرا 🟢:</b>\n"
+        f"اذا طلعت علامة خضرا، ارسل الرقم مع x\n"
+        f"مثال: 28x  أو  28 100x\n"
+        f"البوت بيعطيك تنبيه ويسحبك عليها.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
         f"/start /status /help"
     )
 
+def send_green_alert(chat_id: str, green_num: int):
+    mention = f"@{MENTION_USER} " if MENTION_USER else ""
+    col = get_column(green_num)
+    col_name = get_column_name(col) if col != 0 else "صفر"
+    col_ex = get_column_example(col) if col != 0 else ""
+    send(chat_id, f"🟢🟢🟢🟢🟢🟢🟢🟢\n<b>{mention}تنبيه علامة خضرا!</b>\n🟢🟢🟢🟢🟢🟢🟢🟢\n\n{format_number_with_line(green_num)}\n\n📍 <b>الرقم:</b> {green_num} عليه علامة خضرا 100x\n📍 <b>عموده:</b> العمود {col_name} ({col_ex})\n\n👉 <b>انتبه! العلامة الخضرا طاحت على {green_num}</b>\n{mention}")
+
 def handle_new_history(chat_id: str, numbers: list[int]) -> None:
     save_user(chat_id, history=numbers, loss_streak=0, pending_avoid=[])
     send_reports(chat_id, numbers, is_new=True)
 
-def handle_spin(chat_id: str, update_id: str, number: int) -> None:
+def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = False) -> None:
     if not claim_update(update_id):
         send(chat_id, f"⚠️ {BOT_VERSION}: هذه الدورة سُجّلت مسبقاً.")
         return
@@ -246,6 +276,9 @@ def handle_spin(chat_id: str, update_id: str, number: int) -> None:
     if len(history) < 10:
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً.")
         return
+    # تنبيه الخضرا أول شي، قبل أي شي ثاني
+    if is_green:
+        send_green_alert(chat_id, number)
     loss_streak = int(user.get("loss_streak") or 0)
     try:
         pending_avoid = json.loads(user.get("pending_avoid") or "[]")
@@ -317,6 +350,7 @@ def process(message: dict[str, Any], update_id: str) -> None:
     user = get_user(chat_id)
     history = json.loads(user["history"])
     if text == "/status": handle_status(chat_id, user, history); return
+    greens = parse_green(text)
     try: numbers = parse_numbers(text)
     except ValueError as e: send(chat_id, f"⚠️ {BOT_VERSION}: {html.escape(str(e))}"); return
     if not numbers: return
@@ -325,7 +359,8 @@ def process(message: dict[str, Any], update_id: str) -> None:
         if len(history) < 10:
             send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً (10 أرقام أو أكثر).")
             return
-        handle_spin(chat_id, update_id, numbers[0]); return
+        is_green = len(greens) > 0 and greens[0] == numbers[0]
+        handle_spin(chat_id, update_id, numbers[0], is_green=is_green); return
     send(chat_id, f"{BOT_VERSION}: أرسل رقماً واحداً، أو سجلاً كاملاً للبدء.")
 
 @app.get("/")
