@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V371 FAST (250 Spins, 1 Only + Green Alert, Fast Reply)."""
+"""Roulette bot — V373 FAST (250 Spins, 0-1 with Exact Count + Green Alert)."""
 from __future__ import annotations
 
 import hmac
@@ -18,14 +18,15 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V371"
+BOT_VERSION = "V373"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
 PORT = int(os.getenv("PORT", "5000"))
 WINDOW = 250
 MIN_TOTAL = 4
-AVOID_COUNT = 1
+AVOID_MIN = 0
+AVOID_MAX = 1
 MENTION_USER = os.getenv("MENTION_USER", "").strip()
 
 app = Flask(__name__)
@@ -131,33 +132,39 @@ def get_avoiders(history: list[int]):
         dist[num][get_column(next_num)] += 1
     avoiders = []
     avoiders_map = {}
+    details_map = {}
     for num, d in dist.items():
         tot = total[num]
         if tot < MIN_TOTAL: continue
-        avoids = [c for c in [1, 2, 3] if d[c] == AVOID_COUNT]
+        avoids = [c for c in [1, 2, 3] if AVOID_MIN <= d[c] <= AVOID_MAX]
         if avoids:
             for av in avoids:
                 avoiders.append((num, av, tot, dict(d)))
             avoiders_map[num] = avoids
+            details_map[num] = (tot, dict(d))
     avoiders.sort(key=lambda x: x[2], reverse=True)
-    return avoiders, avoiders_map, col_counter, recent
+    return avoiders, avoiders_map, col_counter, recent, details_map
 
 def analyze_avoiders(history: list[int]) -> str:
-    avoiders, _, col_counter, recent = get_avoiders(history)
+    avoiders, _, col_counter, recent, _ = get_avoiders(history)
     if not col_counter:
         return "❌ لا توجد بيانات كافية."
     lines = [
         f"📊 <b>توزيع الأعمدة (آخر {WINDOW} لفة):</b> الأول {col_counter.get(1,0)} - الثاني {col_counter.get(2,0)} - الثالث {col_counter.get(3,0)}",
         "",
-        f"🚫 <b>أرقام راحت لعمود مرة واحدة فقط (1 بالضبط، 4+ مرات):</b>"
+        f"🚫 <b>أرقام راحت لعمود 0-1 فقط (4+ مرات):</b>"
     ]
     if not avoiders:
-        lines.append("❌ لا توجد أرقام راحت لعمود مرة واحدة فقط حالياً.")
+        lines.append("❌ لا توجد أرقام راحت لعمود 0-1 حالياً.")
     else:
         for num, av, tot, d in avoiders:
             others = get_other_columns([av])
             others_txt = " + ".join([f"{get_column_name(c)} ({get_column_example(c)})" for c in others])
-            lines.append(f"{format_number_with_line(num)}\n• راح للعمود {get_column_name(av)} مرة واحدة فقط - 1 من {tot} - راح: الأول {d[1]} - الثاني {d[2]} - الثالث {d[3]}\n• العب على: {others_txt}\n")
+            if d[av] == 0:
+                label = "0 مرات - ما راح أبداً ❌"
+            else:
+                label = "1 مرة بس ⚠️"
+            lines.append(f"{format_number_with_line(num)}\n• راح للعمود {get_column_name(av)}: <b>{label}</b> - {d[av]} من {tot} - راح: الأول {d[1]} - الثاني {d[2]} - الثالث {d[3]}\n• العب على: {others_txt}\n")
     return "\n".join(lines)
 
 def connect_db() -> sqlite3.Connection:
@@ -235,9 +242,10 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يحسب لكل رقم العمود اللي راح له مرة واحدة فقط (1 بالضبط) في آخر {WINDOW} لفة.\n"
-        f"• الشرط: الرقم طاح 4+ مرات، و 1 لعمود معين.\n"
-        f"• اذا طاح الرقم، لا تلعب على عموده اللي راح له مرة وحدة، العب على العمودين الثانيين.\n\n"
+        f"• يحسب لكل رقم العمود اللي راح له 0-1 فقط في آخر {WINDOW} لفة.\n"
+        f"• الشرط: الرقم طاح 4+ مرات، و 0-1 لعمود معين.\n"
+        f"• كل إشارة تقول لك هل هو 0 ولا 1 بالضبط.\n"
+        f"• اذا طاح الرقم، لا تلعب على عموده 0-1، العب على العمودين الثانيين.\n\n"
         f"<b>العلامة الخضرا 🟢:</b>\n"
         f"اذا طلعت علامة خضرا، ارسل الرقم مع x\n"
         f"مثال: 28x\n\n"
@@ -283,17 +291,26 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
         else:
             loss_streak += 1
             av_txt = " + ".join([get_column_name(c) for c in pending_avoid])
-            msg += f"❌ <b>خسارة {loss_streak}</b> - طاح {number} على العمود {av_txt}\n\n"
+            msg += f"❌ <b>خسارة {loss_streak}</b> - طاح {number} على العمود {av_txt} - انكسر 0-1!\n\n"
             pending_avoid = []
     history.append(number)
     save_user(chat_id, history=history, loss_streak=loss_streak, pending_avoid=pending_avoid)
-    _, avoiders_map, _, _ = get_avoiders(history)
+    _, avoiders_map, _, _, details_map = get_avoiders(history)
     if number in avoiders_map:
         avoids = avoiders_map[number]
         others = get_other_columns(avoids)
+        tot, d = details_map[number]
         av_txt = " + ".join([get_column_name(c) for c in avoids])
         others_txt = " + ".join([f"{get_column_name(c)} ({get_column_example(c)})" for c in others])
-        msg += f"{format_number_with_line(number)}\n🚫 <b>إشارة مرة واحدة:</b> طاح {number} وهو راح للعمود {av_txt} مرة واحدة فقط - <b>1</b>\n⛔ <b>لا تلعب على:</b> {av_txt}\n✅ <b>العب على:</b> {others_txt}"
+        detail_lines = []
+        for av in avoids:
+            if d[av] == 0:
+                detail_lines.append(f"• العمود {get_column_name(av)}: <b>0 مرات - ما راح أبداً</b>")
+            else:
+                detail_lines.append(f"• العمود {get_column_name(av)}: <b>1 مرة بس</b>")
+        detail_txt = "\n".join(detail_lines)
+        full_txt = f"• الأول: {d[1]} مرات\n• الثاني: {d[2]} مرات\n• الثالث: {d[3]} مرات"
+        msg += f"{format_number_with_line(number)}\n🚫 <b>إشارة 0-1 - سجل الرقم {number}:</b>\n{detail_txt}\n📊 <b>السجل الكامل بعد {number} ({tot} مرات):</b>\n{full_txt}\n⛔ <b>لا تلعب على:</b> {av_txt}\n✅ <b>العب على:</b> {others_txt}"
         pending_avoid = avoids
         save_user(chat_id, loss_streak=loss_streak, pending_avoid=pending_avoid)
     else:
