@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V370 (250 Spins, 1 Only + Green Alert)."""
+"""Roulette bot — V371 FAST (250 Spins, 1 Only + Green Alert, Fast Reply)."""
 from __future__ import annotations
 
 import hmac
@@ -18,8 +18,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-# ============ CONFIG ============
-BOT_VERSION = "V370"
+BOT_VERSION = "V371"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -27,7 +26,6 @@ PORT = int(os.getenv("PORT", "5000"))
 WINDOW = 250
 MIN_TOTAL = 4
 AVOID_COUNT = 1
-# حط يوزرك هنا بدون @ عشان البوت يسحبك بالمنشن، مثال: "yourname"
 MENTION_USER = os.getenv("MENTION_USER", "").strip()
 
 app = Flask(__name__)
@@ -78,10 +76,7 @@ def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
 def parse_numbers(text: str) -> list[int]:
-    normalized = "".join(
-        str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text
-    ).strip()
-    # شيل علامة الخضرا من التحليل العادي
+    normalized = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text).strip()
     normalized = re.sub(r"[xX\*🟢]", " ", normalized)
     tokens = [t for t in re.split(r"[\s,;،؛|]+", normalized) if t]
     nums: list[int] = []
@@ -108,14 +103,11 @@ def parse_numbers(text: str) -> list[int]:
     return nums
 
 def parse_green(text: str) -> list[int]:
-    # يكشف: 28x - 28X - 28* - 28🟢 - 28 100x
     greens = []
-    # 28x
     for m in re.finditer(r"(\d{1,2})\s*[xX\*🟢]", text):
         n = int(m.group(1))
         if 0 <= n <= 36:
             greens.append(n)
-    # 28 100x - الرقم قبل 100x
     for m in re.finditer(r"(\d{1,2})\s+\d+\s*[xX]", text):
         n = int(m.group(1))
         if 0 <= n <= 36 and n not in greens:
@@ -248,11 +240,11 @@ def help_text() -> str:
         f"• اذا طاح الرقم، لا تلعب على عموده اللي راح له مرة وحدة، العب على العمودين الثانيين.\n\n"
         f"<b>العلامة الخضرا 🟢:</b>\n"
         f"اذا طلعت علامة خضرا، ارسل الرقم مع x\n"
-        f"مثال: 28x  أو  28 100x\n"
-        f"البوت بيعطيك تنبيه ويسحبك عليها.\n\n"
+        f"مثال: 28x\n\n"
         f"<b>الاستخدام:</b>\n"
-        f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
-        f"2) بعدها كل لفة كرقم واحد\n\n"
+        f"1) أرسل السجل كاملاً\n"
+        f"2) بعدها كل لفة كرقم واحد\n"
+        f"3) /status = القايمة الكاملة\n\n"
         f"/start /status /help"
     )
 
@@ -276,7 +268,6 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     if len(history) < 10:
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً.")
         return
-    # تنبيه الخضرا أول شي، قبل أي شي ثاني
     if is_green:
         send_green_alert(chat_id, number)
     loss_streak = int(user.get("loss_streak") or 0)
@@ -284,7 +275,7 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
         pending_avoid = json.loads(user.get("pending_avoid") or "[]")
         if not isinstance(pending_avoid, list): pending_avoid = []
     except: pending_avoid = []
-    msgs = []
+    msg = ""
     if pending_avoid:
         if number != 0 and get_column(number) not in pending_avoid:
             loss_streak = 0
@@ -292,7 +283,7 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
         else:
             loss_streak += 1
             av_txt = " + ".join([get_column_name(c) for c in pending_avoid])
-            msgs.append(f"❌ <b>خسارة {loss_streak}</b> - طاح {number} على العمود {av_txt} - انكسرت المرة الواحدة!")
+            msg += f"❌ <b>خسارة {loss_streak}</b> - طاح {number} على العمود {av_txt}\n\n"
             pending_avoid = []
     history.append(number)
     save_user(chat_id, history=history, loss_streak=loss_streak, pending_avoid=pending_avoid)
@@ -302,12 +293,12 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
         others = get_other_columns(avoids)
         av_txt = " + ".join([get_column_name(c) for c in avoids])
         others_txt = " + ".join([f"{get_column_name(c)} ({get_column_example(c)})" for c in others])
-        msgs.append(f"{format_number_with_line(number)}\n🚫 <b>إشارة مرة واحدة:</b> طاح {number} وهو راح للعمود {av_txt} مرة واحدة فقط - <b>1</b>\n⛔ <b>لا تلعب على:</b> {av_txt}\n✅ <b>العب على:</b> {others_txt}\n📉 سلسلة الخسارة الحالية: {loss_streak}")
+        msg += f"{format_number_with_line(number)}\n🚫 <b>إشارة مرة واحدة:</b> طاح {number} وهو راح للعمود {av_txt} مرة واحدة فقط - <b>1</b>\n⛔ <b>لا تلعب على:</b> {av_txt}\n✅ <b>العب على:</b> {others_txt}"
         pending_avoid = avoids
         save_user(chat_id, loss_streak=loss_streak, pending_avoid=pending_avoid)
-    if msgs:
-        send(chat_id, "\n\n".join(msgs))
-    send_reports(chat_id, history, is_new=False, last_num=number)
+    else:
+        msg += f"{format_number_with_line(number)}\n✅ تم تسجيل {number} - لا توجد إشارة عليه\n📚 المجموع: {len(history)}"
+    send(chat_id, msg)
 
 def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int = None):
     if is_new:
@@ -315,22 +306,7 @@ def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int =
         last_num_v = history[-1] if history else "-"
         send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 إجمالي الأرقام المسجلة: {len(history)} لفة.\n🔢 أول رقم (الأقدم): <b>{first_num}</b>\n🔢 آخر رقم (الأجدد): <b>{last_num_v}</b>\n\n✅ تأكد: أول رقم لازم يكون الأقدم، وآخر رقم هو آخر لفة طاحت.\n\n" + analyze_avoiders(history))
         return
-    last_num_str = "لا يوجد"
-    if last_num is not None:
-        last_num_str = f"<b>{last_num}</b> ({get_color_ar(get_color(last_num))})"
-    elif history:
-        last_num_str = f"<b>{history[-1]}</b> ({get_color_ar(get_color(history[-1]))})"
-    first_num_str = f"<b>{history[0]}</b>" if history else "-"
-    header = (
-        f"<b>{BOT_VERSION} — اللفة: {last_num}</b>\n"
-        f"{format_number_with_line(last_num) if last_num is not None else ''}\n"
-        f"📚 <b>إجمالي الأرقام المسجلة:</b> {len(history)} لفة\n"
-        f"🔢 <b>أول رقم (الأقدم):</b> {first_num_str}\n"
-        f"🎯 <b>آخر رقم:</b> {last_num_str}\n\n"
-    )
-    if last_num == 0:
-        header += "🟢 <b>تنبيه:</b> الرقم صفر (0) طاح للتو!\n\n"
-    send(chat_id, header + analyze_avoiders(history))
+    send(chat_id, analyze_avoiders(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
