@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V365 (250 Spins, No Last 10, 4+, No Win Msg)."""
+"""Roulette bot — V366 (200 Spins, 1 Time Only, 4+)."""
 from __future__ import annotations
 
 import hmac
@@ -19,14 +19,14 @@ import requests
 from flask import Flask, abort, request
 
 # ============ CONFIG ============
-BOT_VERSION = "V365"
+BOT_VERSION = "V366"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
 PORT = int(os.getenv("PORT", "5000"))
-WINDOW = 250
+WINDOW = 200
 MIN_TOTAL = 4
-AVOID_COUNT = 0
+AVOID_COUNT = 1
 
 app = Flask(__name__)
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -138,15 +138,15 @@ def analyze_avoiders(history: list[int]) -> str:
     lines = [
         f"📊 <b>توزيع الأعمدة (آخر {WINDOW} لفة):</b> الأول {col_counter.get(1,0)} - الثاني {col_counter.get(2,0)} - الثالث {col_counter.get(3,0)}",
         "",
-        f"🚫 <b>أرقام لا تذهب لعمود معين (0 بالضبط، 4+ مرات):</b>"
+        f"🚫 <b>أرقام راحت لعمود مرة واحدة فقط (1 بالضبط، 4+ مرات):</b>"
     ]
     if not avoiders:
-        lines.append("❌ لا توجد أرقام تتجنب عموداً حالياً.")
+        lines.append("❌ لا توجد أرقام راحت لعمود مرة واحدة فقط حالياً.")
     else:
         for num, av, tot, d in avoiders:
             others = get_other_columns([av])
             others_txt = " + ".join([f"{get_column_name(c)} ({get_column_example(c)})" for c in others])
-            lines.append(f"{format_number_with_line(num)}\n• ما راح للعمود {get_column_name(av)} أبداً - <b>0 من {tot}</b> - راح: الأول {d[1]} - الثاني {d[2]} - الثالث {d[3]}\n• العب على: {others_txt}\n")
+            lines.append(f"{format_number_with_line(num)}\n• راح للعمود {get_column_name(av)} مرة واحدة فقط - <b>1 من {tot}</b> - راح: الأول {d[1]} - الثاني {d[2]} - الثالث {d[3]}\n• العب على: {others_txt}\n")
     return "\n".join(lines)
 
 def connect_db() -> sqlite3.Connection:
@@ -224,9 +224,9 @@ def send(chat_id: str, text: str) -> bool:
 def help_text() -> str:
     return (
         f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"• يحسب لكل رقم العمود اللي ما راح له أبداً (0 بالضبط) في آخر {WINDOW} لفة.\n"
-        f"• الشرط: الرقم طاح 4+ مرات، و 0 لعمود معين.\n"
-        f"• اذا طاح الرقم، لا تلعب على عموده الصفر، العب على العمودين الثانيين.\n\n"
+        f"• يحسب لكل رقم العمود اللي راح له مرة واحدة فقط (1 بالضبط) في آخر {WINDOW} لفة.\n"
+        f"• الشرط: الرقم طاح 4+ مرات، و 1 لعمود معين.\n"
+        f"• اذا طاح الرقم، لا تلعب على عموده اللي راح له مرة وحدة، العب على العمودين الثانيين.\n\n"
         f"<b>الاستخدام:</b>\n"
         f"1) أرسل السجل كاملاً (10 أرقام أو أكثر)\n"
         f"2) بعدها كل لفة كرقم واحد\n\n"
@@ -254,13 +254,12 @@ def handle_spin(chat_id: str, update_id: str, number: int) -> None:
     msgs = []
     if pending_avoid:
         if number != 0 and get_column(number) not in pending_avoid:
-            # تم مسح رسالة الربح - يصفر السلسلة بدون رسالة
             loss_streak = 0
             pending_avoid = []
         else:
             loss_streak += 1
             av_txt = " + ".join([get_column_name(c) for c in pending_avoid])
-            msgs.append(f"❌ <b>خسارة {loss_streak}</b> - طاح {number} على العمود المتجنب {av_txt} - انكسر الصفر!")
+            msgs.append(f"❌ <b>خسارة {loss_streak}</b> - طاح {number} على العمود {av_txt} - انكسرت المرة الواحدة!")
             pending_avoid = []
     history.append(number)
     save_user(chat_id, history=history, loss_streak=loss_streak, pending_avoid=pending_avoid)
@@ -270,7 +269,7 @@ def handle_spin(chat_id: str, update_id: str, number: int) -> None:
         others = get_other_columns(avoids)
         av_txt = " + ".join([get_column_name(c) for c in avoids])
         others_txt = " + ".join([f"{get_column_name(c)} ({get_column_example(c)})" for c in others])
-        msgs.append(f"{format_number_with_line(number)}\n🚫 <b>إشارة لا تذهب:</b> طاح {number} وهو ما راح للعمود {av_txt} أبداً - <b>0</b>\n⛔ <b>لا تلعب على:</b> {av_txt}\n✅ <b>العب على:</b> {others_txt}\n📉 سلسلة الخسارة الحالية: {loss_streak}")
+        msgs.append(f"{format_number_with_line(number)}\n🚫 <b>إشارة مرة واحدة:</b> طاح {number} وهو راح للعمود {av_txt} مرة واحدة فقط - <b>1</b>\n⛔ <b>لا تلعب على:</b> {av_txt}\n✅ <b>العب على:</b> {others_txt}\n📉 سلسلة الخسارة الحالية: {loss_streak}")
         pending_avoid = avoids
         save_user(chat_id, loss_streak=loss_streak, pending_avoid=pending_avoid)
     if msgs:
