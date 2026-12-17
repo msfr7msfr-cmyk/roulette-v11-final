@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V374 FAST (250 Spins, 0 ONLY, Column + Dozen + Green Alert)."""
+"""Roulette bot — V375 FAST (250 Spins, 0 ONLY, Dozen ONLY + Green Alert)."""
 from __future__ import annotations
 
 import hmac
@@ -18,7 +18,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V374"
+BOT_VERSION = "V375"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -47,26 +47,11 @@ def get_color_line(n: int) -> str:
     if n in RED_NUMBERS: return "🔴🔴🔴🔴🔴🔴🔴🔴"
     if n in BLACK_NUMBERS: return "⚫⚫⚫⚫⚫⚫⚫⚫"
     return "🟢🟢🟢🟢🟢🟢🟢🟢"
-def get_column(n: int) -> int:
-    if n == 0: return 0
-    if n % 3 == 1: return 1
-    if n % 3 == 2: return 2
-    return 3
 def get_dozen(n: int) -> int:
     if n == 0: return 0
     if 1 <= n <= 12: return 1
     if 13 <= n <= 24: return 2
     return 3
-def get_column_name(c: int) -> str:
-    if c == 1: return "الأول"
-    if c == 2: return "الثاني"
-    if c == 3: return "الثالث"
-    return ""
-def get_column_example(c: int) -> str:
-    if c == 1: return "1, 4, 7"
-    if c == 2: return "2, 5, 8"
-    if c == 3: return "3, 6, 9"
-    return ""
 def get_dozen_name(d: int) -> str:
     if d == 1: return "الأولى"
     if d == 2: return "الثانية"
@@ -77,8 +62,8 @@ def get_dozen_example(d: int) -> str:
     if d == 2: return "13-24"
     if d == 3: return "25-36"
     return ""
-def get_other_columns(avoid_cols: list[int]) -> list[int]:
-    return [c for c in [1, 2, 3] if c not in avoid_cols]
+def get_other_dozens(avoid: list[int]) -> list[int]:
+    return [c for c in [1, 2, 3] if c not in avoid]
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
@@ -117,67 +102,46 @@ def parse_green(text: str) -> list[int]:
 
 def get_avoiders(history: list[int]):
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
-    col_counter = Counter(); dozen_counter = Counter()
+    dozen_counter = Counter()
     for num in recent:
         if num == 0: continue
-        col_counter[get_column(num)] += 1
         dozen_counter[get_dozen(num)] += 1
-    col_dist = {}; dozen_dist = {}; total = Counter()
+    dozen_dist = {}; total = Counter()
     for i in range(len(recent) - 1):
         num, next_num = recent[i], recent[i+1]
         if num == 0 or next_num == 0: continue
         total[num] += 1
-        if num not in col_dist:
-            col_dist[num] = {1: 0, 2: 0, 3: 0}
+        if num not in dozen_dist:
             dozen_dist[num] = {1: 0, 2: 0, 3: 0}
-        col_dist[num][get_column(next_num)] += 1
         dozen_dist[num][get_dozen(next_num)] += 1
     avoiders = []; avoiders_map = {}; details_map = {}
-    for num, d in col_dist.items():
+    for num, dz in dozen_dist.items():
         tot = total[num]
         if tot < MIN_TOTAL: continue
-        col_avoids = [c for c in [1, 2, 3] if d[c] == 0]
-        dz = dozen_dist[num]
         dozen_avoids = [c for c in [1, 2, 3] if dz[c] == 0]
-        if col_avoids or dozen_avoids:
-            for av in col_avoids: avoiders.append((num, "col", av, tot, dict(d), dict(dz)))
-            for av in dozen_avoids: avoiders.append((num, "dozen", av, tot, dict(d), dict(dz)))
-            avoiders_map[num] = (col_avoids, dozen_avoids)
-            details_map[num] = (tot, dict(d), dict(dz))
-    avoiders.sort(key=lambda x: x[3], reverse=True)
-    return avoiders, avoiders_map, col_counter, dozen_counter, recent, details_map
+        if dozen_avoids:
+            for av in dozen_avoids:
+                avoiders.append((num, av, tot, dict(dz)))
+            avoiders_map[num] = dozen_avoids
+            details_map[num] = (tot, dict(dz))
+    avoiders.sort(key=lambda x: x[2], reverse=True)
+    return avoiders, avoiders_map, dozen_counter, recent, details_map
 
 def analyze_avoiders(history: list[int]) -> str:
-    avoiders, _, col_counter, dozen_counter, _, _ = get_avoiders(history)
-    if not col_counter: return "❌ لا توجد بيانات كافية."
+    avoiders, _, dozen_counter, _, _ = get_avoiders(history)
+    if not dozen_counter: return "❌ لا توجد بيانات كافية."
     lines = [
-        f"📊 <b>توزيع الأعمدة (آخر {WINDOW}):</b> الأول {col_counter.get(1,0)} - الثاني {col_counter.get(2,0)} - الثالث {col_counter.get(3,0)}",
         f"📦 <b>توزيع الدزينات (آخر {WINDOW}):</b> الأولى {dozen_counter.get(1,0)} - الثانية {dozen_counter.get(2,0)} - الثالثة {dozen_counter.get(3,0)}",
         "",
-        f"🚫 <b>أرقام راحت لعمود / دزينة 0 مرات فقط (4+ مرات):</b>"
+        f"🚫 <b>أرقام راحت لدزينة 0 مرات فقط (4+ مرات):</b>"
     ]
-    if not avoiders: lines.append("❌ لا توجد أرقام راحت لـ 0 حالياً.")
+    if not avoiders:
+        lines.append("❌ لا توجد أرقام راحت لـ 0 حالياً.")
     else:
-        seen = {}
-        for num, kind, av, tot, d, dz in avoiders:
-            if num not in seen: seen[num] = []
-            seen[num].append((kind, av, tot, d, dz))
-        for num, lst in seen.items():
-            tot, d, dz = lst[0][2], lst[0][3], lst[0][4]
-            col_avoids = [av for k, av, _, _, _ in lst if k == "col"]
-            dozen_avoids = [av for k, av, _, _, _ in lst if k == "dozen"]
-            lines.append(f"{format_number_with_line(num)}")
-            if col_avoids:
-                for av in col_avoids:
-                    others = get_other_columns([av])
-                    others_txt = " + ".join([f"{get_column_name(c)} ({get_column_example(c)})" for c in others])
-                    lines.append(f"• عمود {get_column_name(av)}: <b>0 مرات - ما راح أبداً</b> - راح: الأول {d[1]} - الثاني {d[2]} - الثالث {d[3]} - العب على: {others_txt}")
-            if dozen_avoids:
-                for av in dozen_avoids:
-                    others = get_other_columns([av])
-                    others_txt = " + ".join([f"الدزينة {get_dozen_name(c)} ({get_dozen_example(c)})" for c in others])
-                    lines.append(f"• دزينة {get_dozen_name(av)}: <b>0 مرات - ما جت أبداً</b> - جت: الأولى {dz[1]} - الثانية {dz[2]} - الثالثة {dz[3]} - العب على: {others_txt}")
-            lines.append("")
+        for num, av, tot, dz in avoiders:
+            others = get_other_dozens([av])
+            others_txt = " + ".join([f"الدزينة {get_dozen_name(c)} ({get_dozen_example(c)})" for c in others])
+            lines.append(f"{format_number_with_line(num)}\n• الدزينة {get_dozen_name(av)}: <b>0 مرات - ما جت أبداً</b> - جت: الأولى {dz[1]} - الثانية {dz[2]} - الثالثة {dz[3]} - من {tot} مرات\n• العب على: {others_txt}\n")
     return "\n".join(lines)
 
 def connect_db() -> sqlite3.Connection:
@@ -235,13 +199,12 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• يحسب لكل رقم العمود والدزينة اللي راح لها 0 مرات فقط في آخر {WINDOW} لفة.\n• الشرط: الرقم طاح 4+ مرات، و 0 لعمود أو دزينة.\n• اذا طاح الرقم، لا تلعب على عموده 0 ولا دزينته 0.\n\n<b>الدزينة 📦:</b>\nالأولى 1-12 - الثانية 13-24 - الثالثة 25-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• يحسب لكل رقم الدزينة اللي راح لها 0 مرات فقط في آخر {WINDOW} لفة.\n• الشرط: الرقم طاح 4+ مرات، و 0 لدزينة معينة.\n• اذا طاح الرقم، لا تلعب على دزينته 0.\n\n<b>الدزينة 📦:</b>\nالأولى 1-12 - الثانية 13-24 - الثالثة 25-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
-    col = get_column(green_num); col_name = get_column_name(col) if col != 0 else "صفر"; col_ex = get_column_example(col) if col != 0 else ""
     dz = get_dozen(green_num); dz_name = get_dozen_name(dz) if dz != 0 else "صفر"; dz_ex = get_dozen_example(dz) if dz != 0 else ""
-    send(chat_id, f"🟢🟢🟢🟢🟢🟢🟢🟢\n<b>{mention}تنبيه علامة خضرا!</b>\n🟢🟢🟢🟢🟢🟢🟢🟢\n\n{format_number_with_line(green_num)}\n\n📍 <b>الرقم:</b> {green_num} عليه علامة خضرا 100x\n📍 <b>عموده:</b> العمود {col_name} ({col_ex})\n📦 <b>دزينته:</b> الدزينة {dz_name} ({dz_ex})\n\n👉 <b>انتبه! العلامة الخضرا طاحت على {green_num}</b>\n{mention}")
+    send(chat_id, f"🟢🟢🟢🟢🟢🟢🟢🟢\n<b>{mention}تنبيه علامة خضرا!</b>\n🟢🟢🟢🟢🟢🟢🟢🟢\n\n{format_number_with_line(green_num)}\n\n📍 <b>الرقم:</b> {green_num} عليه علامة خضرا 100x\n📦 <b>دزينته:</b> الدزينة {dz_name} ({dz_ex})\n\n👉 <b>انتبه! العلامة الخضرا طاحت على {green_num}</b>\n{mention}")
 
 def handle_new_history(chat_id: str, numbers: list[int]) -> None:
     save_user(chat_id, history=numbers, loss_streak=0, pending_avoid=[])
@@ -262,41 +225,26 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     except: pending_avoid = []
     msg = ""
     if pending_avoid:
-        # pending = [col_avoids, dozen_avoids] مسجل كـ [col..., dozen...] مع فاصل
-        # نخزنه كـ dict بسيط: {"col": [...], "dozen": [...]}
-        try:
-            pa = json.loads(user.get("pending_avoid") or "{}")
-        except: pa = {}
-        if isinstance(pa, dict):
-            col_pa = pa.get("col", []); dz_pa = pa.get("dozen", [])
-            col_ok = (number == 0 or get_column(number) not in col_pa) if col_pa else True
-            dz_ok = (number == 0 or get_dozen(number) not in dz_pa) if dz_pa else True
-            if col_ok and dz_ok:
-                loss_streak = 0
-            else:
-                loss_streak += 1
-                msg += f"❌ <b>خسارة {loss_streak}</b> - طاح {number} على العمود/الدزينة 0 - انكسر 0!\n\n"
+        if number != 0 and get_dozen(number) not in pending_avoid:
+            loss_streak = 0
             pending_avoid = []
         else:
+            loss_streak += 1
+            av_txt = " + ".join([get_dozen_name(c) for c in pending_avoid])
+            msg += f"❌ <b>خسارة {loss_streak}</b> - طاح {number} على الدزينة {av_txt} - انكسر 0!\n\n"
             pending_avoid = []
     history.append(number)
-    save_user(chat_id, history=history, loss_streak=loss_streak, pending_avoid=[])
-    _, avoiders_map, _, _, _, details_map = get_avoiders(history)
+    save_user(chat_id, history=history, loss_streak=loss_streak, pending_avoid=pending_avoid)
+    _, avoiders_map, _, _, details_map = get_avoiders(history)
     if number in avoiders_map:
-        col_avoids, dozen_avoids = avoiders_map[number]
-        tot, d, dz = details_map[number]
-        msg += f"{format_number_with_line(number)}\n🚫 <b>إشارة 0 - سجل الرقم {number} ({tot} مرات):</b>\n"
-        if col_avoids:
-            for av in col_avoids:
-                others = get_other_columns([av])
-                others_txt = " + ".join([f"{get_column_name(c)} ({get_column_example(c)})" for c in others])
-                msg += f"• العمود {get_column_name(av)}: <b>0 مرات - ما راح أبداً</b>\n  سجل الأعمدة: الأول {d[1]} - الثاني {d[2]} - الثالث {d[3]}\n  ⛔ لا تلعب على: العمود {get_column_name(av)}\n  ✅ العب على: {others_txt}\n"
-        if dozen_avoids:
-            for av in dozen_avoids:
-                others = get_other_columns([av])
-                others_txt = " + ".join([f"الدزينة {get_dozen_name(c)} ({get_dozen_example(c)})" for c in others])
-                msg += f"• الدزينة {get_dozen_name(av)}: <b>0 مرات - ما جت أبداً</b>\n  سجل الدزينات: الأولى {dz[1]} - الثانية {dz[2]} - الثالثة {dz[3]}\n  ⛔ لا تلعب على: الدزينة {get_dozen_name(av)}\n  ✅ العب على: {others_txt}\n"
-        save_user(chat_id, loss_streak=loss_streak, pending_avoid={"col": col_avoids, "dozen": dozen_avoids})
+        dozen_avoids = avoiders_map[number]
+        tot, dz = details_map[number]
+        others = get_other_dozens(dozen_avoids)
+        others_txt = " + ".join([f"الدزينة {get_dozen_name(c)} ({get_dozen_example(c)})" for c in others])
+        av_txt = " + ".join([get_dozen_name(c) for c in dozen_avoids])
+        msg += f"{format_number_with_line(number)}\n🚫 <b>إشارة 0 - سجل الرقم {number}:</b>\n• الدزينة {av_txt}: <b>0 مرات - ما جت أبداً</b>\n📊 <b>السجل الكامل بعد {number} ({tot} مرات):</b>\n• الأولى: {dz[1]} مرات\n• الثانية: {dz[2]} مرات\n• الثالثة: {dz[3]} مرات\n⛔ <b>لا تلعب على:</b> الدزينة {av_txt}\n✅ <b>العب على:</b> {others_txt}"
+        pending_avoid = dozen_avoids
+        save_user(chat_id, loss_streak=loss_streak, pending_avoid=pending_avoid)
     else:
         msg += f"{format_number_with_line(number)}\n✅ تم تسجيل {number} - لا توجد إشارة 0 عليه\n📚 المجموع: {len(history)}"
     send(chat_id, msg)
