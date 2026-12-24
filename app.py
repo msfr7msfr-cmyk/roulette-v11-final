@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V375 FAST (250 Spins, 0 ONLY, Dozen ONLY + Green Alert) + NEW SQUARE (Size 3x)."""
+"""Roulette bot — V377 (250 Spins, COLOR + SIZE + Green Alert)."""
 from __future__ import annotations
 
 import hmac
@@ -18,13 +18,12 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V375"
+BOT_VERSION = "V377"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
 PORT = int(os.getenv("PORT", "5000"))
 WINDOW = 250
-MIN_TOTAL = 4
 MENTION_USER = os.getenv("MENTION_USER", "").strip()
 
 app = Flask(__name__)
@@ -62,19 +61,58 @@ def get_dozen_example(d: int) -> str:
     if d == 2: return "13-24"
     if d == 3: return "25-36"
     return ""
-def get_other_dozens(avoid: list[int]) -> list[int]:
-    return [c for c in [1, 2, 3] if c not in avoid]
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
-# ================= NEW SQUARE - START =================
-NEW_SQUARE_MIN = 3
+# ================= المربع 1 - الألوان =================
+COLOR_MIN = 3
+def get_color_streaks(history: list[int]):
+    recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
+    streak = {}
+    for i in range(len(recent) - 1):
+        prev = recent[i]
+        cur = get_color(recent[i + 1])
+        if cur == 'ZERO':
+            streak[prev] = ['ZERO', 0]
+            continue
+        last, count = streak.get(prev, [None, 0])
+        count = count + 1 if cur == last else 1
+        streak[prev] = [cur, count]
+    return streak
 
+def get_color_square(history: list[int]):
+    streak = get_color_streaks(history)
+    out = []
+    for num in sorted(streak.keys()):
+        col, cnt = streak[num]
+        if cnt >= COLOR_MIN and col in ['RED', 'BLACK']:
+            out.append((num, col, cnt))
+    return out
+
+def format_color_square(history: list[int]) -> str:
+    square = get_color_square(history)
+    recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
+    red_c = sum(1 for n in recent if n in RED_NUMBERS)
+    black_c = sum(1 for n in recent if n in BLACK_NUMBERS)
+    zero_c = sum(1 for n in recent if n == 0)
+    lines = [
+        f"🎨 <b>توزيع الألوان (آخر {WINDOW}):</b> 🔴 {red_c} - ⚫ {black_c} - 🟢 {zero_c}",
+        "",
+        f"🟥⬛ <b>المربع 1 - الألوان - 3+ مرات ورا بعض:</b>"
+    ]
+    if not square:
+        lines.append("❌ فاضي")
+    else:
+        for num, col, cnt in square:
+            lines.append(f"{format_number_with_line(num)}\n• راح {get_color_ar(col)}: <b>{cnt} مرات ورا بعض</b>")
+    return "\n".join(lines)
+
+# ================= المربع 2 - صغير / كبير =================
+SIZE_MIN = 3
 def get_size(n: int) -> str:
     if n == 0: return "zero"
     if 1 <= n <= 18: return "small"
     return "big"
-
 def get_size_ar(s: str) -> str:
     if s == "small": return "صغير 1-18"
     if s == "big": return "كبير 19-36"
@@ -83,41 +121,48 @@ def get_size_ar(s: str) -> str:
 def get_size_streaks(history: list[int]):
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
     streak = {}
-    seq = {}
     for i in range(len(recent) - 1):
         prev = recent[i]
-        cur_size = get_size(recent[i + 1])
-        seq.setdefault(prev, []).append(cur_size)
-        if cur_size == 'zero':
+        cur = get_size(recent[i + 1])
+        if cur == 'zero':
             streak[prev] = ['zero', 0]
             continue
         last, count = streak.get(prev, [None, 0])
-        if cur_size == last:
-            count += 1
-        else:
-            count = 1
-        streak[prev] = [cur_size, count]
-    return streak, seq
+        count = count + 1 if cur == last else 1
+        streak[prev] = [cur, count]
+    return streak
 
-def get_new_square(history: list[int]):
-    streak, _ = get_size_streaks(history)
+def get_size_square(history: list[int]):
+    streak = get_size_streaks(history)
     out = []
     for num in sorted(streak.keys()):
-        size, count = streak[num]
-        if count >= NEW_SQUARE_MIN and size in ['small', 'big']:
-            out.append((num, size, count))
+        sz, cnt = streak[num]
+        if cnt >= SIZE_MIN and sz in ['small', 'big']:
+            out.append((num, sz, cnt))
     return out
 
-def format_new_square(history: list[int]) -> str:
-    square = get_new_square(history)
-    lines = ["", "🆕 <b>المربع الجديد - تحت المربع القديم</b>", "الصغير 1-18 | الكبير 19-36 | 3 مرات ورا بعض بدون عكس | اذا جا العكس ينمسح", ""]
+def format_size_square(history: list[int]) -> str:
+    square = get_size_square(history)
+    recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
+    small_c = sum(1 for n in recent if 1 <= n <= 18)
+    big_c = sum(1 for n in recent if 19 <= n <= 36)
+    lines = [
+        "",
+        f"📏 <b>توزيع الحجم (آخر {WINDOW}):</b> صغير 1-18: {small_c} - كبير 19-36: {big_c}",
+        "",
+        f"🆕 <b>المربع 2 - صغير / كبير - 3+ مرات ورا بعض:</b>"
+    ]
     if not square:
-        lines.append("المربع فاضي - مافي رقم سوى 3 مرات ورا بعض للحين.")
-        return "\n".join(lines)
-    for num, size, count in square:
-        lines.append(f"{format_number_with_line(num)}\n• راح {get_size_ar(size)}: <b>{count} مرات ورا بعض</b>")
+        lines.append("❌ فاضي")
+    else:
+        for num, sz, cnt in square:
+            lines.append(f"{format_number_with_line(num)}\n• راح {get_size_ar(sz)}: <b>{cnt} مرات ورا بعض</b>")
     return "\n".join(lines)
-# ================= NEW SQUARE - END =================
+
+def analyze_all(history: list[int]) -> str:
+    if not history:
+        return "❌ لا توجد بيانات كافية."
+    return format_color_square(history) + "\n" + format_size_square(history)
 
 def parse_numbers(text: str) -> list[int]:
     normalized = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text).strip()
@@ -151,51 +196,6 @@ def parse_green(text: str) -> list[int]:
         n = int(m.group(1))
         if 0 <= n <= 36 and n not in greens: greens.append(n)
     return greens
-
-def get_avoiders(history: list[int]):
-    recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
-    dozen_counter = Counter()
-    for num in recent:
-        if num == 0: continue
-        dozen_counter[get_dozen(num)] += 1
-    dozen_dist = {}; total = Counter()
-    for i in range(len(recent) - 1):
-        num, next_num = recent[i], recent[i+1]
-        if num == 0 or next_num == 0: continue
-        total[num] += 1
-        if num not in dozen_dist:
-            dozen_dist[num] = {1: 0, 2: 0, 3: 0}
-        dozen_dist[num][get_dozen(next_num)] += 1
-    avoiders = []; avoiders_map = {}; details_map = {}
-    for num, dz in dozen_dist.items():
-        tot = total[num]
-        if tot < MIN_TOTAL: continue
-        dozen_avoids = [c for c in [1, 2, 3] if dz[c] == 0]
-        if dozen_avoids:
-            for av in dozen_avoids:
-                avoiders.append((num, av, tot, dict(dz)))
-            avoiders_map[num] = dozen_avoids
-            details_map[num] = (tot, dict(dz))
-    avoiders.sort(key=lambda x: x[2], reverse=True)
-    return avoiders, avoiders_map, dozen_counter, recent, details_map
-
-def analyze_avoiders(history: list[int]) -> str:
-    avoiders, _, dozen_counter, _, _ = get_avoiders(history)
-    if not dozen_counter: return "❌ لا توجد بيانات كافية."
-    lines = [
-        f"📦 <b>توزيع الدزينات (آخر {WINDOW}):</b> الأولى {dozen_counter.get(1,0)} - الثانية {dozen_counter.get(2,0)} - الثالثة {dozen_counter.get(3,0)}",
-        "",
-        f"🚫 <b>أرقام راحت لدزينة 0 مرات فقط (4+ مرات):</b>"
-    ]
-    if not avoiders:
-        lines.append("❌ لا توجد أرقام راحت لـ 0 حالياً.")
-    else:
-        for num, av, tot, dz in avoiders:
-            others = get_other_dozens([av])
-            others_txt = " + ".join([f"الدزينة {get_dozen_name(c)} ({get_dozen_example(c)})" for c in others])
-            lines.append(f"{format_number_with_line(num)}\n• الدزينة {get_dozen_name(av)}: <b>0 مرات - ما جت أبداً</b> - جت: الأولى {dz[1]} - الثانية {dz[2]} - الثالثة {dz[3]} - من {tot} مرات\n• العب على: {others_txt}\n")
-    lines.append(format_new_square(history))
-    return "\n".join(lines)
 
 def connect_db() -> sqlite3.Connection:
     c = sqlite3.connect(DB_FILE, timeout=20)
@@ -252,7 +252,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• يحسب لكل رقم الدزينة اللي راح لها 0 مرات فقط في آخر {WINDOW} لفة.\n• الشرط: الرقم طاح 4+ مرات، و 0 لدزينة معينة.\n• اذا طاح الرقم، لا تلعب على دزينته 0.\n\n<b>الدزينة 📦:</b>\nالأولى 1-12 - الثانية 13-24 - الثالثة 25-36\n\n<b>المربع الجديد 🆕:</b>\nالصغير 1-18 - الكبير 19-36\nاذا رقم راح 3 مرات ورا بعض لنفس الحجم بدون عكس، يدخل المربع الجديد. اذا جا العكس ينمسح.\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• المربع 1 - الألوان: رقم راح لنفس اللون 3+ مرات ورا بعض\n• المربع 2 - الحجم: رقم راح لنفس الحجم (صغير/كبير) 3+ مرات ورا بعض\n• اذا جا العكس ينمسح، والصفر يكسر السلسلة.\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>الحجم 📏:</b>\nصغير 1-18 - كبير 19-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -271,52 +271,29 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     if len(history) < 10:
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً."); return
     if is_green: send_green_alert(chat_id, number)
-    loss_streak = int(user.get("loss_streak") or 0)
-    try:
-        pending_avoid = json.loads(user.get("pending_avoid") or "[]")
-        if not isinstance(pending_avoid, list): pending_avoid = []
-    except: pending_avoid = []
-    msg = ""
-    if pending_avoid:
-        if number != 0 and get_dozen(number) not in pending_avoid:
-            loss_streak = 0
-            pending_avoid = []
-        else:
-            loss_streak += 1
-            av_txt = " + ".join([get_dozen_name(c) for c in pending_avoid])
-            msg += f"❌ <b>خسارة {loss_streak}</b> - طاح {number} على الدزينة {av_txt} - انكسر 0!\n\n"
-            pending_avoid = []
-    # ===== المربع الجديد: نحسب قبل إضافة اللفة الجديدة =====
     old_history = list(history)
-    streak_map_before, _ = get_size_streaks(old_history)
-    new_square_alert = ""
-    if number in streak_map_before:
-        sz, cnt = streak_map_before[number]
-        if cnt >= NEW_SQUARE_MIN and sz in ['small', 'big']:
-            new_square_alert = f"\n\n🆕 <b>تنبيه المربع الجديد!</b>\nالرقم {number} راح {get_size_ar(sz)} <b>{cnt} مرات ورا بعض</b>\n👉 العب على {get_size_ar(sz)} بعد {number}"
+    color_streak = get_color_streaks(old_history)
+    size_streak = get_size_streaks(old_history)
+    alert = ""
+    if number in color_streak:
+        col, cnt = color_streak[number]
+        if cnt >= COLOR_MIN and col in ['RED', 'BLACK']:
+            alert += f"\n\n🎨 <b>تنبيه المربع 1 - ألوان!</b>\nالرقم {number} راح {get_color_ar(col)} <b>{cnt} مرات ورا بعض</b>\n👉 العب على {get_color_ar(col)} بعد {number}"
+    if number in size_streak:
+        sz, cnt = size_streak[number]
+        if cnt >= SIZE_MIN and sz in ['small', 'big']:
+            alert += f"\n\n📏 <b>تنبيه المربع 2 - صغير / كبير!</b>\nالرقم {number} راح {get_size_ar(sz)} <b>{cnt} مرات ورا بعض</b>\n👉 العب على {get_size_ar(sz)} بعد {number}"
     history.append(number)
-    save_user(chat_id, history=history, loss_streak=loss_streak, pending_avoid=pending_avoid)
-    _, avoiders_map, _, _, details_map = get_avoiders(history)
-    if number in avoiders_map:
-        dozen_avoids = avoiders_map[number]
-        tot, dz = details_map[number]
-        others = get_other_dozens(dozen_avoids)
-        others_txt = " + ".join([f"الدزينة {get_dozen_name(c)} ({get_dozen_example(c)})" for c in others])
-        av_txt = " + ".join([get_dozen_name(c) for c in dozen_avoids])
-        msg += f"{format_number_with_line(number)}\n🚫 <b>إشارة 0 - سجل الرقم {number}:</b>\n• الدزينة {av_txt}: <b>0 مرات - ما جت أبداً</b>\n📊 <b>السجل الكامل بعد {number} ({tot} مرات):</b>\n• الأولى: {dz[1]} مرات\n• الثانية: {dz[2]} مرات\n• الثالثة: {dz[3]} مرات\n⛔ <b>لا تلعب على:</b> الدزينة {av_txt}\n✅ <b>العب على:</b> {others_txt}"
-        pending_avoid = dozen_avoids
-        save_user(chat_id, loss_streak=loss_streak, pending_avoid=pending_avoid)
-    else:
-        msg += f"{format_number_with_line(number)}\n✅ تم تسجيل {number} - لا توجد إشارة 0 عليه\n📚 المجموع: {len(history)}"
-    # نضيف تنبيه المربع الجديد في النهاية
-    msg += new_square_alert
+    save_user(chat_id, history=history, loss_streak=0, pending_avoid=[])
+    msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number}\n📚 المجموع: {len(history)}"
+    msg += alert
     send(chat_id, msg)
 
 def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int = None):
     if is_new:
         first_num = history[0] if history else "-"; last_num_v = history[-1] if history else "-"
-        send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 إجمالي الأرقام المسجلة: {len(history)} لفة.\n🔢 أول رقم (الأقدم): <b>{first_num}</b>\n🔢 آخر رقم (الأجدد): <b>{last_num_v}</b>\n\n✅ تأكد: أول رقم لازم يكون الأقدم، وآخر رقم هو آخر لفة طاحت.\n\n" + analyze_avoiders(history)); return
-    send(chat_id, analyze_avoiders(history))
+        send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 إجمالي الأرقام المسجلة: {len(history)} لفة.\n🔢 أول رقم (الأقدم): <b>{first_num}</b>\n🔢 آخر رقم (الأجدد): <b>{last_num_v}</b>\n\n✅ تأكد: أول رقم لازم يكون الأقدم، وآخر رقم هو آخر لفة طاحت.\n\n" + analyze_all(history)); return
+    send(chat_id, analyze_all(history))
 
 def handle_status(chat_id: str, user: dict[str, Any], history: list[int]) -> None:
     if len(history) < 10:
