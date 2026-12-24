@@ -68,9 +68,6 @@ def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
 # ================= NEW SQUARE - START =================
-# الفكرة الجديدة: الصغير 1-18 / الكبير 19-36
-# 3 مرات ورا بعض بدون عكس = يدخل المربع الجديد
-# اذا جا العكس = ينمسح
 NEW_SQUARE_MIN = 3
 
 def get_size(n: int) -> str:
@@ -84,10 +81,9 @@ def get_size_ar(s: str) -> str:
     return "صفر"
 
 def get_size_streaks(history: list[int]):
-    """ترجع dict: رقم -> (الحجم, العداد الحالي, كل التسلسل)"""
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
-    streak = {}  # num -> [size, count]
-    seq = {}     # num -> list of sizes
+    streak = {}
+    seq = {}
     for i in range(len(recent) - 1):
         prev = recent[i]
         cur_size = get_size(recent[i + 1])
@@ -104,7 +100,6 @@ def get_size_streaks(history: list[int]):
     return streak, seq
 
 def get_new_square(history: list[int]):
-    """المربع الجديد: بس اللي سلسلته الحالية >= 3"""
     streak, _ = get_size_streaks(history)
     out = []
     for num in sorted(streak.keys()):
@@ -199,7 +194,6 @@ def analyze_avoiders(history: list[int]) -> str:
             others = get_other_dozens([av])
             others_txt = " + ".join([f"الدزينة {get_dozen_name(c)} ({get_dozen_example(c)})" for c in others])
             lines.append(f"{format_number_with_line(num)}\n• الدزينة {get_dozen_name(av)}: <b>0 مرات - ما جت أبداً</b> - جت: الأولى {dz[1]} - الثانية {dz[2]} - الثالثة {dz[3]} - من {tot} مرات\n• العب على: {others_txt}\n")
-    # المربع الجديد تحت المربع القديم
     lines.append(format_new_square(history))
     return "\n".join(lines)
 
@@ -292,6 +286,14 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
             av_txt = " + ".join([get_dozen_name(c) for c in pending_avoid])
             msg += f"❌ <b>خسارة {loss_streak}</b> - طاح {number} على الدزينة {av_txt} - انكسر 0!\n\n"
             pending_avoid = []
+    # ===== المربع الجديد: نحسب قبل إضافة اللفة الجديدة =====
+    old_history = list(history)
+    streak_map_before, _ = get_size_streaks(old_history)
+    new_square_alert = ""
+    if number in streak_map_before:
+        sz, cnt = streak_map_before[number]
+        if cnt >= NEW_SQUARE_MIN and sz in ['small', 'big']:
+            new_square_alert = f"\n\n🆕 <b>تنبيه المربع الجديد!</b>\nالرقم {number} راح {get_size_ar(sz)} <b>{cnt} مرات ورا بعض</b>\n👉 العب على {get_size_ar(sz)} بعد {number}"
     history.append(number)
     save_user(chat_id, history=history, loss_streak=loss_streak, pending_avoid=pending_avoid)
     _, avoiders_map, _, _, details_map = get_avoiders(history)
@@ -306,15 +308,8 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
         save_user(chat_id, loss_streak=loss_streak, pending_avoid=pending_avoid)
     else:
         msg += f"{format_number_with_line(number)}\n✅ تم تسجيل {number} - لا توجد إشارة 0 عليه\n📚 المجموع: {len(history)}"
-    # المربع الجديد: اذا الرقم اللي طاح قبله دخل المربع، نعرضه
-    # نحسب سلسلة الرقم اللي قبل اللفة الحالية (اللي طاح قبل number)
-    if len(history) >= 2:
-        prev_num = history[-2]
-        streak_map, _ = get_size_streaks(history)
-        if prev_num in streak_map:
-            sz, cnt = streak_map[prev_num]
-            if cnt >= NEW_SQUARE_MIN and sz in ['small', 'big']:
-                msg += f"\n\n🆕 <b>المربع الجديد:</b> الرقم {prev_num} راح {get_size_ar(sz)} <b>{cnt} مرات ورا بعض</b>"
+    # نضيف تنبيه المربع الجديد في النهاية
+    msg += new_square_alert
     send(chat_id, msg)
 
 def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int = None):
