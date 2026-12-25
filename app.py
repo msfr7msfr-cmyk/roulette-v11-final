@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V383 (250 Spins, PAIR ONLY gap 0-5, direct INCLUDED + Green Alert)."""
+"""Roulette bot — V384 (250 Spins, 3 BIG same color in a row + Green Alert)."""
 from __future__ import annotations
 
 import hmac
@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V383"
+BOT_VERSION = "V384"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -70,62 +70,47 @@ def get_size_ar(s: str) -> str:
     return "صفر"
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
+def is_big(n: int) -> bool:
+    return 19 <= n <= 36
 
-# ================= المربع 3 فقط - أزواج: مباشر أو بينهم 1 إلى 5 أرقام =================
-# الزوج = A -> B
-# ✅ A , B (مباشر، صفر فاصل) -> نبيه الحين
-# ✅ A , X , B (بينهم رقم واحد)
-# ✅ A , X , Y , B (بينهم رقمين)
-# ✅ A , X , Y , Z , B (بينهم 3 أرقام)
-# ✅ A , X , Y , Z , W , B (بينهم 4 أرقام)
-# ✅ A , X , Y , Z , W , V , B (بينهم 5 أرقام، حد أقصى)
-# ❌ بينهم 6 أرقام أو أكثر -> مو زوج
-# لازم الزوج يتكرر مرتين عشان يدخل المربع
-PAIR_MIN = 2
-PAIR_MIN_GAP = 0  # المباشر مسموح
-PAIR_MAX_GAP = 5  # حد أقصى 5 أرقام بينهم
-def get_pair_counts(history: list[int]):
+# ================= الفكرة الجديدة فقط: 3 كبار ورا بعض نفس اللون =================
+# ✅ 25 🔴 كبير -> 27 🔴 كبير -> 30 🔴 كبير = يعرضه
+# ✅ 20 ⚫ كبير -> 22 ⚫ كبير -> 35 ⚫ كبير = يعرضه
+# ❌ 25 🔴 كبير -> 22 ⚫ كبير -> 30 🔴 كبير = اللون اختلف، ما يعرضه
+# ❌ 25 🔴 كبير -> 27 🔴 كبير -> 12 🔴 صغير = الثالث صغير، ما يعرضه
+# ❌ 25 🔴 كبير -> 27 🔴 كبير بس، بدون ثالث = ما يعرضه، نبي 3
+def get_big_triples(history: list[int]):
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
-    counts = {}
-    for i in range(len(recent)):
-        a = recent[i]
-        # نشوف اللفات اللي بعد A من مباشر إلى فاصل 5
-        # step = 1 يعني مباشر، step = 2 يعني بينهم رقم، step = 3 يعني بينهم رقمين، step = 4 يعني بينهم 3، step = 5 يعني بينهم 4، step = 6 يعني بينهم 5
-        next_bs = set()
-        for step in (1, 2, 3, 4, 5, 6):
-            if i + step < len(recent):
-                next_bs.add(recent[i + step])
-        for b in next_bs:
-            pair = (a, b)
-            counts[pair] = counts.get(pair, 0) + 1
-    return counts
-def get_pair_square(history: list[int]):
-    counts = get_pair_counts(history)
     out = []
-    for (a, b), cnt in sorted(counts.items()):
-        if cnt >= PAIR_MIN:
-            out.append((a, b, cnt))
-    out.sort(key=lambda x: x[2], reverse=True)
+    for i in range(len(recent) - 2):
+        a, b, c = recent[i], recent[i+1], recent[i+2]
+        # لازم الثلاثة كبار
+        if not (is_big(a) and is_big(b) and is_big(c)):
+            continue
+        # لازم الثلاثة نفس اللون
+        ca, cb, cc = get_color(a), get_color(b), get_color(c)
+        if not (ca == cb == cc and ca in ("RED", "BLACK")):
+            continue
+        out.append((a, b, c, ca))
     return out
-def format_pair_square(history: list[int]) -> str:
-    square = get_pair_square(history)
+def format_big_triples(history: list[int]) -> str:
+    triples = get_big_triples(history)
     lines = [
-        f"🔗 <b>المربع 3 - أزواج - مباشر أو بينهم 1 إلى 5 أرقام - تكررت مرتين+:</b>",
-        "الزوج = A -> B : يا مباشر، يا بينهم 1 أو 2 أو 3 أو 4 أو 5 أرقام، حد أقصى 5"
+        f"🔴⚫ <b>3 كبار ورا بعض نفس اللون:</b>",
+        "القاعدة: كبير 19-36 + كبير 19-36 + كبير 19-36، والثلاثة نفس اللون"
     ]
-    if not square:
-        lines.append("❌ فاضي - مافي زوج تكرر مرتين للحين")
+    if not triples:
+        lines.append("❌ فاضي - مافي 3 كبار نفس اللون ورا بعض للحين")
     else:
-        for a, b, cnt in square:
-            b_color = get_color(b)
-            b_size = get_size(b)
-            lines.append(f"{format_number_with_line(a)} ➡️ {format_number_with_line(b)}\n• الزوج <b>{a} -> {b}</b> تكرر <b>{cnt} مرات</b>\n• يحب: {get_color_ar(b_color)} + {get_size_ar(b_size)}")
+        lines.append(f"📊 عدد المرات: <b>{len(triples)}</b>")
+        for a, b, c, color in triples:
+            lines.append(f"{format_number_with_line(a)} ➡️ {format_number_with_line(b)} ➡️ {format_number_with_line(c)}\n• <b>{a} -> {b} -> {c}</b> : 3 كبار {get_color_ar(color)} ورا بعض")
     return "\n".join(lines)
 
 def analyze_all(history: list[int]) -> str:
     if not history:
         return "❌ لا توجد بيانات كافية."
-    return format_pair_square(history)
+    return format_big_triples(history)
 
 def parse_numbers(text: str) -> list[int]:
     normalized = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text).strip()
@@ -215,7 +200,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• بس المربع 3 - أزواج: A -> B\n  مباشر أو بينهم 1 إلى 5 أرقام\n  لازم الزوج يتكرر مرتين+\n  مثال: 33 -> 25\n  صح: 33 , 25 (مباشر)\n  صح: 33 , 10 , 25 (بينهم رقم)\n  صح: 33 , 10 , 12 , 8 , 5 , 19 , 25 (بينهم 5)\n  غلط: بينهم 6 أو أكثر\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>الحجم 📏:</b>\nصغير 1-18 - كبير 19-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• بس الفكرة الجديدة: 3 كبار ورا بعض نفس اللون\n  كبير 19-36 + كبير 19-36 + كبير 19-36\n  والثلاثة نفس اللون، أحمر أو أسود\n  مثال: 25 🔴 -> 27 🔴 -> 30 🔴\n  مثال: 20 ⚫ -> 22 ⚫ -> 35 ⚫\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>الحجم 📏:</b>\nصغير 1-18 - كبير 19-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -234,75 +219,18 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     if len(history) < 10:
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً."); return
     if is_green: send_green_alert(chat_id, number)
-    # ===== المربع 3 فقط: هل الزوج كمل؟ =====
-    # pending_avoid يخزن الأزواج اللي ناطرينها: [[first, second, gaps], ...]
-    # gaps = عدد الأرقام اللي طاحت بينهم للحين
-    # gaps = 0 يعني للحين ما طاح أي رقم بينهم، يعني طاح A للتو
-    # إذا طاح B و gaps = 0 إلى 5، الزوج يكمل (المباشر مسموح الحين)
-    try:
-        pending_pairs_raw = json.loads(user.get("pending_avoid") or "[]")
-        if not isinstance(pending_pairs_raw, list): pending_pairs_raw = []
-    except: pending_pairs_raw = []
-    pending_pairs = []
-    for p in pending_pairs_raw:
-        if isinstance(p, list) and len(p) >= 2:
-            gaps = p[2] if len(p) >= 3 and isinstance(p[2], int) else 0
-            pending_pairs.append([p[0], p[1], gaps])
-    pair_alert = ""
-    pair_waiting_txt = ""
-    old_history = list(history)
-    pair_counts_old = get_pair_counts(old_history)
-    completed = []
-    still_waiting = []
-    broken = []
-    for p in pending_pairs:
-        first, second, gaps = p
-        if number == second:
-            # طاح B، سواء مباشر أو بعد فاصل 1 إلى 5، الزوج يكمل
-            completed.append(p)
-            continue
-        # رقم غير B، يعتبر فاصل
-        # إذا كنا وصلنا 5 فواصل للحين وطاح رقم سادس غير B، الزوج ينكسر
-        if gaps >= PAIR_MAX_GAP:
-            broken.append(p)
-        else:
-            still_waiting.append([first, second, gaps + 1])
-    if completed:
-        for first, second, gaps in completed:
-            cnt = pair_counts_old.get((first, second), 0)
-            b_color = get_color(second)
-            b_size = get_size(second)
-            if gaps == 0: gap_txt = "مباشر، صفر فاصل"
-            elif gaps == 1: gap_txt = "بينهم رقم واحد"
-            elif gaps == 2: gap_txt = "بينهم رقمين"
-            elif gaps == 3: gap_txt = "بينهم 3 أرقام"
-            elif gaps == 4: gap_txt = "بينهم 4 أرقام"
-            else: gap_txt = "بينهم 5 أرقام"
-            pair_alert += f"\n\n🔗 <b>تنبيه المربع 3 - الزوج كمل!</b>\nالزوج <b>{first} -> {second}</b> كمل ({gap_txt})، تكرر <b>{cnt} مرات</b> قبل\n• يحب: {get_color_ar(b_color)} + {get_size_ar(b_size)}\n👉 العب على {get_color_ar(b_color)} + {get_size_ar(b_size)} بعد الزوج"
-    if still_waiting and not completed:
-        waiting_for = ", ".join([str(p[1]) for p in still_waiting])
-        pair_alert += f"\n\n⏳ <b>ناطر زوج - المربع 3:</b>\nطاح {number}، هذا فاصل، للحين ناطرين <b>{waiting_for}</b> يطيح، حد أقصى 5 أرقام بينهم، إذا ما طاح ينكسر"
-    if broken:
-        broken_txt = ", ".join([f"{p[0]} -> {p[1]}" for p in broken])
-        pair_alert += f"\n\n❌ الزوج انكسر - {broken_txt}، طاح {number}، صار بينهم 6 أرقام"
-    # ===== بعد ما سجلنا اللفة، هل الرقم هذا يبدأ زوج جديد ننطره؟ =====
     history.append(number)
-    pair_square_new = get_pair_square(history)
-    new_pending = []
-    for a, b, cnt in pair_square_new:
-        if a == number:
-            new_pending.append([a, b, 0])
-    # ندمج: still_waiting + new_pending، بدون تكرار
-    merged = list(still_waiting)
-    for np in new_pending:
-        if [np[0], np[1]] not in [[m[0], m[1]] for m in merged]:
-            merged.append(np)
-    if new_pending:
-        waiting_list = ", ".join([str(b) for _, b, _ in new_pending])
-        pair_waiting_txt = f"\n\n⏳ <b>ناطر زوج - المربع 3:</b>\nطاح {number}، ناطرين <b>{waiting_list}</b> يطيح مباشر أو بعد رقم أو رقمين أو 3 أو 4 أو 5 أرقام\nإذا طاح واحد منهم، الزوج يكمل"
-    save_user(chat_id, history=history, loss_streak=0, pending_avoid=merged)
+    save_user(chat_id, history=history, loss_streak=0, pending_avoid=[])
+    # ===== هل آخر 3 لفات صارت 3 كبار نفس اللون؟ =====
+    alert = ""
+    if len(history) >= 3:
+        a, b, c = history[-3], history[-2], history[-1]
+        if is_big(a) and is_big(b) and is_big(c):
+            ca, cb, cc = get_color(a), get_color(b), get_color(c)
+            if ca == cb == cc and ca in ("RED", "BLACK"):
+                alert = f"\n\n🔴⚫ <b>تنبيه! 3 كبار ورا بعض نفس اللون!</b>\n{format_number_with_line(a)} ➡️ {format_number_with_line(b)} ➡️ {format_number_with_line(c)}\n• <b>{a} -> {b} -> {c}</b> : 3 كبار {get_color_ar(ca)} ورا بعض"
     msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number}\n📚 المجموع: {len(history)}"
-    msg += pair_alert + pair_waiting_txt
+    msg += alert
     send(chat_id, msg)
 
 def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int = None):
