@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V380 (250 Spins, PAIR ONLY gap 0-2 + Green Alert)."""
+"""Roulette bot — V381 (250 Spins, PAIR ONLY gap 1-3, NO direct + Green Alert)."""
 from __future__ import annotations
 
 import hmac
@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V380"
+BOT_VERSION = "V381"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -71,23 +71,27 @@ def get_size_ar(s: str) -> str:
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
-# ================= المربع 3 فقط - أزواج: مباشر أو بينهم رقم أو رقمين =================
+# ================= المربع 3 فقط - أزواج: بينهم 1 أو 2 أو 3 أرقام، المباشر مرفوض =================
 # الزوج = A -> B
-# الشكل 1: A , B (مباشر، صفر فاصل)
-# الشكل 2: A , X , B (بينهم رقم واحد)
-# الشكل 3: A , X , Y , B (بينهم رقمين، هذا حد أقصى)
-# إذا بينهم 3 أرقام أو أكثر، مو زوج
+# ❌ A , B (مباشر، صفر فاصل) -> مو زوج، ما نبيه
+# ✅ A , X , B (بينهم رقم واحد)
+# ✅ A , X , Y , B (بينهم رقمين)
+# ✅ A , X , Y , Z , B (بينهم 3 أرقام، حد أقصى)
+# ❌ بينهم 4 أرقام أو أكثر -> مو زوج
 # لازم الزوج يتكرر مرتين عشان يدخل المربع
 PAIR_MIN = 2
-PAIR_MAX_GAP = 2  # حد أقصى رقمين بينهم
+PAIR_MIN_GAP = 1  # أقل شي رقم واحد بينهم
+PAIR_MAX_GAP = 3  # حد أقصى 3 أرقام بينهم
 def get_pair_counts(history: list[int]):
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
     counts = {}
     for i in range(len(recent)):
         a = recent[i]
-        # نشوف الـ 3 لفات اللي بعد A: مباشر + بعد رقم + بعد رقمين
+        # نشوف اللفات اللي بعد A بفاصل 1 و 2 و 3 فقط
+        # step = 2 يعني بينهم رقم واحد، step = 3 يعني بينهم رقمين، step = 4 يعني بينهم 3 أرقام
+        # step = 1 (مباشر) ما نحسبه
         next_bs = set()
-        for step in (1, 2, 3):
+        for step in (2, 3, 4):
             if i + step < len(recent):
                 next_bs.add(recent[i + step])
         for b in next_bs:
@@ -105,8 +109,8 @@ def get_pair_square(history: list[int]):
 def format_pair_square(history: list[int]) -> str:
     square = get_pair_square(history)
     lines = [
-        f"🔗 <b>المربع 3 - أزواج - مباشر أو بينهم رقم أو رقمين - تكررت مرتين+:</b>",
-        "الزوج = A -> B : يا B ورا A على طول، يا بينهم رقم واحد، يا بينهم رقمين، حد أقصى رقمين"
+        f"🔗 <b>المربع 3 - أزواج - بينهم 1 أو 2 أو 3 أرقام - تكررت مرتين+:</b>",
+        "الزوج = A -> B : لازم بينهم رقم على الأقل، وحد أقصى 3 أرقام، المباشر مرفوض"
     ]
     if not square:
         lines.append("❌ فاضي - مافي زوج تكرر مرتين للحين")
@@ -210,7 +214,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• بس المربع 3 - أزواج: A -> B\n  يا B ورا A على طول، يا بينهم رقم واحد، يا بينهم رقمين\n  حد أقصى رقمين بينهم، أكثر من كذا مو زوج\n  لازم الزوج يتكرر مرتين+\n  مثال: 33 -> 25\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>الحجم 📏:</b>\nصغير 1-18 - كبير 19-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• بس المربع 3 - أزواج: A -> B\n  لازم بينهم رقم على الأقل، وحد أقصى 3 أرقام\n  المباشر مرفوض، ما ينحسب زوج\n  لازم الزوج يتكرر مرتين+\n  مثال: 33 -> 25\n  صح: 33 , 10 , 25 (بينهم رقم)\n  صح: 33 , 10 , 12 , 8 , 25 (بينهم 3)\n  غلط: 33 , 25 (مباشر)\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>الحجم 📏:</b>\nصغير 1-18 - كبير 19-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -230,9 +234,11 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً."); return
     if is_green: send_green_alert(chat_id, number)
     # ===== المربع 3 فقط: هل الزوج كمل؟ =====
-    # pending_avoid يخزن الأزواج اللي ناطرينها: [[first, second, misses], ...]
-    # misses = عدد الأرقام اللي طاحت بينهم للحين (0 أو 1 أو 2)
-    # إذا misses = 2 وطاح رقم غير المطلوب، الزوج ينكسر لأن صار بينهم 3 أرقام
+    # pending_avoid يخزن الأزواج اللي ناطرينها: [[first, second, gaps], ...]
+    # gaps = عدد الأرقام اللي طاحت بينهم للحين
+    # gaps = 0 يعني للحين ما طاح أي رقم بينهم، يعني طاح A للتو، وناطرين أول فاصل
+    # إذا طاح B و gaps = 0، هذا مباشر، مرفوض، الزوج ينكسر
+    # إذا طاح B و gaps = 1 أو 2 أو 3، الزوج يكمل
     try:
         pending_pairs_raw = json.loads(user.get("pending_avoid") or "[]")
         if not isinstance(pending_pairs_raw, list): pending_pairs_raw = []
@@ -240,41 +246,51 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     pending_pairs = []
     for p in pending_pairs_raw:
         if isinstance(p, list) and len(p) >= 2:
-            misses = p[2] if len(p) >= 3 and isinstance(p[2], int) else 0
-            pending_pairs.append([p[0], p[1], misses])
+            gaps = p[2] if len(p) >= 3 and isinstance(p[2], int) else 0
+            pending_pairs.append([p[0], p[1], gaps])
     pair_alert = ""
     pair_waiting_txt = ""
     old_history = list(history)
     pair_counts_old = get_pair_counts(old_history)
-    # 1 - هل الرقم اللي طاح الحين يكمل زوج كنا ناطرينه؟
-    completed = [p for p in pending_pairs if p[1] == number]
+    completed = []
     still_waiting = []
     broken = []
+    broken_direct = []
     for p in pending_pairs:
-        if p[1] == number:
+        first, second, gaps = p
+        if number == second:
+            if gaps == 0:
+                # طاح B على طول بعد A، هذا مباشر، مرفوض
+                broken_direct.append(p)
+            else:
+                # طاح B بعد فاصل 1 أو 2 أو 3، الزوج يكمل
+                completed.append(p)
             continue
-        if p[2] < PAIR_MAX_GAP:
-            # للحين ما وصلنا حد الرقمين، نعتبر هذا الرقم فاصل، ونعطيه فرصة
-            still_waiting.append([p[0], p[1], p[2] + 1])
-        else:
-            # هذا ثالث رقم غير المطلوب، يعني صار بينهم 3 أرقام، الزوج ينكسر
+        # رقم غير B، يعتبر فاصل
+        new_gaps = gaps + 1
+        if new_gaps > PAIR_MAX_GAP:
+            # صار بينهم 4 أرقام، الزوج ينكسر
             broken.append(p)
+        else:
+            still_waiting.append([first, second, new_gaps])
     if completed:
-        for first, second, misses in completed:
+        for first, second, gaps in completed:
             cnt = pair_counts_old.get((first, second), 0)
             b_color = get_color(second)
             b_size = get_size(second)
-            if misses == 0: gap_txt = "ورا بعض على طول، صفر فاصل"
-            elif misses == 1: gap_txt = "بينهم رقم واحد"
-            else: gap_txt = "بينهم رقمين"
+            if gaps == 1: gap_txt = "بينهم رقم واحد"
+            elif gaps == 2: gap_txt = "بينهم رقمين"
+            else: gap_txt = "بينهم 3 أرقام"
             pair_alert += f"\n\n🔗 <b>تنبيه المربع 3 - الزوج كمل!</b>\nالزوج <b>{first} -> {second}</b> كمل ({gap_txt})، تكرر <b>{cnt} مرات</b> قبل\n• يحب: {get_color_ar(b_color)} + {get_size_ar(b_size)}\n👉 العب على {get_color_ar(b_color)} + {get_size_ar(b_size)} بعد الزوج"
-    if still_waiting and not completed:
+    if broken_direct:
+        broken_txt = ", ".join([f"{p[0]} -> {p[1]}" for p in broken_direct])
+        pair_alert += f"\n\n❌ الزوج انكسر - {broken_txt}، طاح {number} مباشر بعد {broken_direct[0][0]}، والمباشر مرفوض، لازم بينهم رقم على الأقل"
+    if still_waiting and not completed and not broken_direct:
         waiting_for = ", ".join([str(p[1]) for p in still_waiting])
-        left = PAIR_MAX_GAP - still_waiting[0][2] + 1 if still_waiting else 0
-        pair_alert += f"\n\n⏳ <b>ناطر زوج - المربع 3:</b>\nطاح {number}، هذا فاصل، للحين ناطرين <b>{waiting_for}</b> يطيح، باقي لنا فرصة لفتين كحد أقصى، إذا ما طاح ينكسر"
+        pair_alert += f"\n\n⏳ <b>ناطر زوج - المربع 3:</b>\nطاح {number}، هذا فاصل، للحين ناطرين <b>{waiting_for}</b> يطيح، حد أقصى 3 أرقام بينهم، إذا ما طاح ينكسر"
     if broken:
         broken_txt = ", ".join([f"{p[0]} -> {p[1]}" for p in broken])
-        pair_alert += f"\n\n❌ الزوج انكسر - {broken_txt}، طاح {number}، صار بينهم 3 أرقام"
+        pair_alert += f"\n\n❌ الزوج انكسر - {broken_txt}، طاح {number}، صار بينهم 4 أرقام"
     # ===== بعد ما سجلنا اللفة، هل الرقم هذا يبدأ زوج جديد ننطره؟ =====
     history.append(number)
     pair_square_new = get_pair_square(history)
@@ -289,7 +305,7 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
             merged.append(np)
     if new_pending:
         waiting_list = ", ".join([str(b) for _, b, _ in new_pending])
-        pair_waiting_txt = f"\n\n⏳ <b>ناطر زوج - المربع 3:</b>\nطاح {number}، ناطرين <b>{waiting_list}</b> يطيح وراه على طول أو بعد رقم أو بعد رقمين كحد أقصى\nإذا طاح واحد منهم، الزوج يكمل"
+        pair_waiting_txt = f"\n\n⏳ <b>ناطر زوج - المربع 3:</b>\nطاح {number}، ناطرين <b>{waiting_list}</b> يطيح بعد رقم أو رقمين أو 3 أرقام، المباشر ما ينحسب\nإذا طاح واحد منهم بعد فاصل، الزوج يكمل"
     save_user(chat_id, history=history, loss_streak=0, pending_avoid=merged)
     msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number}\n📚 المجموع: {len(history)}"
     msg += pair_alert + pair_waiting_txt
