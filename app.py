@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V377 (250 Spins, COLOR + SIZE + Green Alert)."""
+"""Roulette bot — V378 (250 Spins, COLOR + SIZE + PAIR + Green Alert)."""
 from __future__ import annotations
 
 import hmac
@@ -12,13 +12,12 @@ import secrets
 import sqlite3
 import time
 import unicodedata
-from collections import Counter
 from typing import Any
 
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V377"
+BOT_VERSION = "V378"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -61,6 +60,14 @@ def get_dozen_example(d: int) -> str:
     if d == 2: return "13-24"
     if d == 3: return "25-36"
     return ""
+def get_size(n: int) -> str:
+    if n == 0: return "zero"
+    if 1 <= n <= 18: return "small"
+    return "big"
+def get_size_ar(s: str) -> str:
+    if s == "small": return "صغير 1-18"
+    if s == "big": return "كبير 19-36"
+    return "صفر"
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
@@ -79,7 +86,6 @@ def get_color_streaks(history: list[int]):
         count = count + 1 if cur == last else 1
         streak[prev] = [cur, count]
     return streak
-
 def get_color_square(history: list[int]):
     streak = get_color_streaks(history)
     out = []
@@ -88,7 +94,6 @@ def get_color_square(history: list[int]):
         if cnt >= COLOR_MIN and col in ['RED', 'BLACK']:
             out.append((num, col, cnt))
     return out
-
 def format_color_square(history: list[int]) -> str:
     square = get_color_square(history)
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
@@ -109,15 +114,6 @@ def format_color_square(history: list[int]) -> str:
 
 # ================= المربع 2 - صغير / كبير =================
 SIZE_MIN = 3
-def get_size(n: int) -> str:
-    if n == 0: return "zero"
-    if 1 <= n <= 18: return "small"
-    return "big"
-def get_size_ar(s: str) -> str:
-    if s == "small": return "صغير 1-18"
-    if s == "big": return "كبير 19-36"
-    return "صفر"
-
 def get_size_streaks(history: list[int]):
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
     streak = {}
@@ -131,7 +127,6 @@ def get_size_streaks(history: list[int]):
         count = count + 1 if cur == last else 1
         streak[prev] = [cur, count]
     return streak
-
 def get_size_square(history: list[int]):
     streak = get_size_streaks(history)
     out = []
@@ -140,7 +135,6 @@ def get_size_square(history: list[int]):
         if cnt >= SIZE_MIN and sz in ['small', 'big']:
             out.append((num, sz, cnt))
     return out
-
 def format_size_square(history: list[int]) -> str:
     square = get_size_square(history)
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
@@ -159,10 +153,50 @@ def format_size_square(history: list[int]) -> str:
             lines.append(f"{format_number_with_line(num)}\n• راح {get_size_ar(sz)}: <b>{cnt} مرات ورا بعض</b>")
     return "\n".join(lines)
 
+# ================= المربع 3 - أزواج ورا بعض بدون فاصل =================
+# الزوج = رقمين ورا بعض على طول، مافي رقم بينهم
+# مثال: 33 -> 25 يعني 33 طاح، واللي بعده على طول 25
+# لازم الزوج يتكرر مرتين عشان يدخل المربع
+PAIR_MIN = 2
+def get_pair_counts(history: list[int]):
+    recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
+    counts = {}
+    for i in range(len(recent) - 1):
+        a = recent[i]
+        b = recent[i + 1]
+        pair = (a, b)
+        counts[pair] = counts.get(pair, 0) + 1
+    return counts
+def get_pair_square(history: list[int]):
+    counts = get_pair_counts(history)
+    out = []
+    for (a, b), cnt in sorted(counts.items()):
+        if cnt >= PAIR_MIN:
+            out.append((a, b, cnt))
+    # نرتب بالأكثر تكرار
+    out.sort(key=lambda x: x[2], reverse=True)
+    return out
+def format_pair_square(history: list[int]) -> str:
+    square = get_pair_square(history)
+    lines = [
+        "",
+        f"🔗 <b>المربع 3 - أزواج ورا بعض بدون فاصل - تكررت مرتين+:</b>",
+        "الزوج = رقمين ورا بعض على طول، مافي رقم بينهم"
+    ]
+    if not square:
+        lines.append("❌ فاضي - مافي زوج تكرر مرتين للحين")
+    else:
+        for a, b, cnt in square:
+            # حب الزوج = لون وحجم الرقم الثاني، لأن هو اللي يحدد الحب
+            b_color = get_color(b)
+            b_size = get_size(b)
+            lines.append(f"{format_number_with_line(a)} ➡️ {format_number_with_line(b)}\n• الزوج <b>{a} -> {b}</b> تكرر <b>{cnt} مرات</b>\n• يحب: {get_color_ar(b_color)} + {get_size_ar(b_size)}")
+    return "\n".join(lines)
+
 def analyze_all(history: list[int]) -> str:
     if not history:
         return "❌ لا توجد بيانات كافية."
-    return format_color_square(history) + "\n" + format_size_square(history)
+    return format_color_square(history) + "\n" + format_size_square(history) + "\n" + format_pair_square(history)
 
 def parse_numbers(text: str) -> list[int]:
     normalized = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text).strip()
@@ -252,7 +286,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• المربع 1 - الألوان: رقم راح لنفس اللون 3+ مرات ورا بعض\n• المربع 2 - الحجم: رقم راح لنفس الحجم (صغير/كبير) 3+ مرات ورا بعض\n• اذا جا العكس ينمسح، والصفر يكسر السلسلة.\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>الحجم 📏:</b>\nصغير 1-18 - كبير 19-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• المربع 1 - الألوان: رقم راح لنفس اللون 3+ مرات ورا بعض\n• المربع 2 - الحجم: رقم راح لنفس الحجم (صغير/كبير) 3+ مرات ورا بعض\n• المربع 3 - أزواج: زوجين ورا بعض بدون فاصل، تكرر مرتين+\n  مثال: 33 -> 25 يعني 33 طاح، واللي بعده على طول 25\n  إذا طاح 33، ننطر 25، إذا طاح 25 الزوج يكمل\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>الحجم 📏:</b>\nصغير 1-18 - كبير 19-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -271,22 +305,56 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     if len(history) < 10:
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً."); return
     if is_green: send_green_alert(chat_id, number)
+    # ===== المربع 3: هل الزوج كمل؟ =====
+    # pending_avoid هنا نستخدمه لتخزين الأزواج اللي ناطرينها: [[first, second], ...]
+    try:
+        pending_pairs = json.loads(user.get("pending_avoid") or "[]")
+        if not isinstance(pending_pairs, list): pending_pairs = []
+    except: pending_pairs = []
+    pair_alert = ""
+    pair_waiting_txt = ""
+    # نحسب المربع 3 من التاريخ القديم قبل اللفة الجديدة
     old_history = list(history)
+    pair_counts_old = get_pair_counts(old_history)
+    # 1 - هل الرقم اللي طاح الحين يكمل زوج كنا ناطرينه؟
+    completed = [p for p in pending_pairs if len(p) == 2 and p[1] == number]
+    if completed:
+        for first, second in completed:
+            cnt = pair_counts_old.get((first, second), 0)
+            b_color = get_color(second)
+            b_size = get_size(second)
+            pair_alert += f"\n\n🔗 <b>تنبيه المربع 3 - الزوج كمل!</b>\nالزوج <b>{first} -> {second}</b> كمل، تكرر <b>{cnt} مرات</b> قبل\n• يحب: {get_color_ar(b_color)} + {get_size_ar(b_size)}\n👉 العب على {get_color_ar(b_color)} + {get_size_ar(b_size)} بعد الزوج"
+    elif pending_pairs:
+        # طاح رقم غير اللي ناطرينه، الزوج انكسر
+        waiting_for = ", ".join([str(p[1]) for p in pending_pairs if len(p) == 2])
+        pair_alert += f"\n\n❌ الزوج انكسر - كنا ناطرين {waiting_for} بعد {pending_pairs[0][0]}، بس طاح {number}"
+    # ===== المربع 1 + 2: تنبيه على نفس الرقم =====
     color_streak = get_color_streaks(old_history)
     size_streak = get_size_streaks(old_history)
-    alert = ""
+    alert12 = ""
     if number in color_streak:
         col, cnt = color_streak[number]
         if cnt >= COLOR_MIN and col in ['RED', 'BLACK']:
-            alert += f"\n\n🎨 <b>تنبيه المربع 1 - ألوان!</b>\nالرقم {number} راح {get_color_ar(col)} <b>{cnt} مرات ورا بعض</b>\n👉 العب على {get_color_ar(col)} بعد {number}"
+            alert12 += f"\n\n🎨 <b>تنبيه المربع 1 - ألوان!</b>\nالرقم {number} راح {get_color_ar(col)} <b>{cnt} مرات ورا بعض</b>\n👉 العب على {get_color_ar(col)} بعد {number}"
     if number in size_streak:
         sz, cnt = size_streak[number]
         if cnt >= SIZE_MIN and sz in ['small', 'big']:
-            alert += f"\n\n📏 <b>تنبيه المربع 2 - صغير / كبير!</b>\nالرقم {number} راح {get_size_ar(sz)} <b>{cnt} مرات ورا بعض</b>\n👉 العب على {get_size_ar(sz)} بعد {number}"
+            alert12 += f"\n\n📏 <b>تنبيه المربع 2 - صغير / كبير!</b>\nالرقم {number} راح {get_size_ar(sz)} <b>{cnt} مرات ورا بعض</b>\n👉 العب على {get_size_ar(sz)} بعد {number}"
+    # ===== بعد ما سجلنا اللفة، هل الرقم هذا يبدأ زوج جديد ننطره؟ =====
     history.append(number)
-    save_user(chat_id, history=history, loss_streak=0, pending_avoid=[])
+    # نحسب المربع 3 بعد إضافة اللفة، عشان نعرف الأزواج اللي تبدأ بهذا الرقم
+    pair_square_new = get_pair_square(history)
+    new_pending = []
+    for a, b, cnt in pair_square_new:
+        if a == number:
+            new_pending.append([a, b])
+    if new_pending:
+        waiting_list = ", ".join([str(b) for _, b in new_pending])
+        pair_waiting_txt = f"\n\n⏳ <b>ناطر زوج - المربع 3:</b>\nطاح {number}، ناطرين <b>{waiting_list}</b> يطيح وراه على طول بدون فاصل\nإذا طاح واحد منهم، الزوج يكمل"
+    # حفظ
+    save_user(chat_id, history=history, loss_streak=0, pending_avoid=new_pending)
     msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number}\n📚 المجموع: {len(history)}"
-    msg += alert
+    msg += alert12 + pair_alert + pair_waiting_txt
     send(chat_id, msg)
 
 def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int = None):
