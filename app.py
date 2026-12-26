@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V392 (250 Spins, Neighbor 5 numbers -> size/color EXACTLY 3 times, no waiting page)."""
+"""Roulette bot — V393 (250 Spins, Neighbor 5 numbers -> size/color EXACTLY 3 times, no waiting, no completed info)."""
 from __future__ import annotations
 
 import hmac
@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V392"
+BOT_VERSION = "V393"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -102,9 +102,6 @@ def is_small(n: int) -> bool:
 # 3 أرقام من نفس النيبر، ورا بعض على مرات النيبر، كل واحد اللي بعده نفس النوع
 # الأرقام الطبيعية بينهم ما تكسر
 # فقط 3 مرات بالضبط، لا أكثر ولا أقل
-# إذا صار 4 مرات، ما يعرضه. إذا صار 2 مرات، ما يعرضه
-# مثال: 6 -> أحمر (1)، 13 -> أحمر (2)، 27 -> أحمر (3) = يعرض
-# مثال: 6 -> أحمر (1)، 13 -> أحمر (2)، 27 -> أحمر (3)، 34 -> أحمر (4) = ما يعرض، لأنه صار 4 مو 3
 # إذا جا بعد واحد من النيبر نوع مختلف، ينمسح ويرجع من صفر
 # الحجم لحاله، واللون لحاله. 0 يكسر الاثنين
 def get_size_type(n: int):
@@ -321,9 +318,10 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً."); return
     if is_green: send_green_alert(chat_id, number)
 
-    # ===== 1. التنبيه الأساسي: رقم من النيبر طاح الحين =====
+    # ===== التنبيه الأساسي فقط: رقم من النيبر طاح الحين =====
     # نحسب السلسلة من السجل القديم، قبل ما نضيف الرقم الجديد
     # فقط 3 بالضبط، لا أكثر ولا أقل
+    # مافي صفحة ننطر، ومافي معلومة "الفكرة كملت"
     centers = get_centers_for_number(number)
     playable = []
     for center in centers:
@@ -333,27 +331,8 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
         if st["color_count"] == 3:
             playable.append((center, "color", st["color_type"], st["color_list"]))
 
-    # ===== 2. هل الزوج اللي قبله كمل المرة الثالثة بالضبط؟ معلومة فقط =====
-    prev_num = history[-1] if history else None
     history.append(number)
     save_user(chat_id, history=history, loss_streak=0, pending_avoid=[])
-    completed_info = ""
-    if prev_num is not None:
-        prev_centers = get_centers_for_number(prev_num)
-        just_completed = []
-        for center in prev_centers:
-            st_after = get_streaks_for_neighbor(history, center)
-            if st_after["size_count"] == 3:
-                just_completed.append((center, "size", st_after["size_type"], st_after["size_list"]))
-            if st_after["color_count"] == 3:
-                just_completed.append((center, "color", st_after["color_type"], st_after["color_list"]))
-        if just_completed:
-            parts = []
-            for center, kind, t, lst in just_completed:
-                bs_txt = " , ".join([f"{a} -> {b}" for a, b in lst])
-                name = size_name(t) if kind == "size" else color_name(t)
-                parts.append(f"• <b>نيبر {center} ({get_neighbor_group_txt(center)}) -> {name}</b> كمل <b>3 مرات بالضبط</b>: {bs_txt}\n  ⏳ لا تلعب الحين، لأن {number} طاح خلاص. انتظر لما أي رقم من نيبر {center} يرجع ويطيح، بعدين العب على {name} بعده")
-            completed_info = f"\n\nℹ️ <b>الفكرة كملت 3 مرات بالضبط (معلومة فقط):</b>\n" + "\n".join(parts)
 
     msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number}\n📚 المجموع: {len(history)}"
 
@@ -365,7 +344,6 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
             parts.append(f"• <b>نيبر {center} ({get_neighbor_group_txt(center)}) -> {name}</b> صاير <b>3 مرات بالضبط</b> من قبل: {bs_txt}\n  👉 العب على: {name} بعده")
         msg += f"\n\n🎯🎯🎯🎯🎯🎯🎯🎯\n<b>🎯 تنبيه! {number} طاح الحين - هو من نيبر - العب بعده!</b>\n🎯🎯🎯🎯🎯🎯🎯🎯\n{format_number_with_line(number)}\n" + "\n".join(parts) + f"\n\n⚡ <b>العب الحين على اللفة الجاية، لأن اللي بعد {number} للحين ما طاح</b>"
 
-    msg += completed_info
     send(chat_id, msg)
 
 def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int = None):
