@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V389 (250 Spins, A -> 4 in a row streak, break resets)."""
+"""Roulette bot — V390 (250 Spins, Neighbor 5 numbers -> size/color 3 times in a row)."""
 from __future__ import annotations
 
 import hmac
@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V389"
+BOT_VERSION = "V390"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -32,6 +32,35 @@ HTTP = requests.Session()
 
 RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
 BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33, 35}
+
+# ================= ترتيب الدولاب الأوروبي =================
+# النيبر مو على الطاولة، النيبر على الدولاب
+# 0 - 32 - 15 - 19 - 4 - 21 - 2 - 25 - 17 - 34 - 6 - 27 - 13 - 36 - 11 - 30 - 8 - 23 - 10 - 5 - 24 - 16 - 33 - 1 - 20 - 14 - 31 - 9 - 22 - 18 - 29 - 7 - 28 - 12 - 35 - 3 - 26 - يرجع لـ 0
+WHEEL = [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26]
+WHEEL_INDEX = {n: i for i, n in enumerate(WHEEL)}
+
+def get_neighbor_group(center: int):
+    # النيبر = 5 أرقام: الرقم + 2 يمين + 2 يسار على الدولاب
+    # مثال 6: 17 - 34 - [6] - 27 - 13
+    # مثال 32: 26 - 0 - [32] - 15 - 19
+    # مثال 0: 3 - 26 - [0] - 32 - 15
+    idx = WHEEL_INDEX[center]
+    group = []
+    for d in [-2, -1, 0, 1, 2]:
+        group.append(WHEEL[(idx + d) % 37])
+    return group
+def get_neighbor_group_txt(center: int) -> str:
+    g = get_neighbor_group(center)
+    return " - ".join([str(x) for x in g])
+def get_centers_for_number(n: int):
+    # أي رقم يدخل في نيبر 5 مراكز، لأنه هو + 2 يمين + 2 يسار لكل مركز
+    # مثال 34 يدخل في نيبر: 25, 17, 34, 6, 27
+    idx = WHEEL_INDEX[n]
+    centers = []
+    for d in [-2, -1, 0, 1, 2]:
+        centers.append(WHEEL[(idx - d) % 37])
+    # نرجعها مرتبة حسب الدولاب عشان العرض ثابت
+    return sorted(centers)
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -75,25 +104,13 @@ def is_big(n: int) -> bool:
 def is_small(n: int) -> bool:
     return 1 <= n <= 18
 
-# ================= الفكرة - ورا بعض بدون انقطاع =================
-# لازم 4 مرات ورا بعض، بدون أي شي مختلف بينهم
-# إذا جا شي مختلف بالنص، ينمسح ويرجع من صفر
-# ✅ 32 -> 30 كبير (1)
-# ✅ 32 -> 25 كبير (2)
-# ✅ 32 -> 36 كبير (3)
-# ✅ 32 -> 22 كبير (4) = 32 -> كبير 4 ورا بعض
-# ❌ 32 -> 30 كبير (1)
-# ❌ 32 -> 25 كبير (2)
-# ❌ 32 -> 5 صغير <- انقطع! ينمسح
-# ❌ 32 -> 36 كبير (1 من جديد)
-# ❌ 32 -> 22 كبير (2 من جديد) = بس 2، ما يعرضه
-# نفس الشي اللون:
-# ✅ 32 -> 1 أحمر، 32 -> 7 أحمر، 32 -> 19 أحمر، 32 -> 30 أحمر = 4 أحمر ورا بعض
-# ❌ 32 -> 1 أحمر، 32 -> 7 أحمر، 32 -> 2 أسود <- انقطع! ينمسح، يرجع من 1
-# الحجم لحاله، واللون لحاله:
-# 32 -> كبير أحمر، 32 -> كبير أسود = الحجم ما انقطع (كلهم كبار) ✅
-# لكن اللون انقطع (أحمر ثم أسود) ❌
-# 0 يكسر الاثنين، لأنه لا كبير ولا صغير، ولا أحمر ولا أسود
+# ================= الفكرة الجديدة - النيبر =================
+# النيبر = 5 أرقام: الرقم + 2 يمين + 2 يسار على الدولاب
+# إذا راح أي رقم من النيبر، اللي بعده يروح كبير / صغير / أحمر / أسود
+# لازم 3 مرات ورا بعض بدون انقطاع. إذا جا شي مختلف بالنص، ينمسح ويرجع من صفر
+# ✅ نيبر 6: 34 -> 30 كبير (1)، 27 -> 25 كبير (2)، 6 -> 36 كبير (3) = نيبر 6 -> كبير 3 مرات ورا بعض
+# ❌ نيبر 6: 34 -> 30 كبير (1)، 27 -> 25 كبير (2)، 6 -> 5 صغير <- انقطع! ينمسح، يرجع من 1
+# الحجم لحاله، واللون لحاله. 0 يكسر الاثنين
 def get_size_type(n: int):
     if n == 0: return None
     return "big" if is_big(n) else "small"
@@ -110,98 +127,93 @@ def color_name(t: str) -> str:
     if t == "black": return "⚫ أسود"
     return t
 
-def get_streaks_for_a(history: list[int], a_target: int):
-    # يرجع السلسلة الحالية فقط، آخر سلسلة بدون انقطاع
-    # مثال: 32 -> كبير، كبير، صغير، كبير، كبير
-    # السلسلة الحالية للحجم = 2 كبار فقط، لأن الصغير كسر اللي قبله
+def get_streaks_for_neighbor(history: list[int], center: int):
+    # نجمع كل الـ B اللي بعد أي رقم من نيبر المركز، بالترتيب
+    # مثال مركز 6، نيبره 17-34-6-27-13
+    # كل مرة يطيح واحد منهم، نشوف اللي بعده
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
-    # نجمع كل الـ B اللي بعد A بالترتيب
-    bs = []
+    group = set(get_neighbor_group(center))
+    pairs = []  # (A, B) A من النيبر، B اللي بعده
     for i in range(len(recent) - 1):
-        if recent[i] == a_target:
-            bs.append(recent[i+1])
-    # سلسلة الحجم الحالية
+        if recent[i] in group:
+            pairs.append((recent[i], recent[i+1]))
+    # سلسلة الحجم الحالية - بدون انقطاع
     size_type = None
-    size_list = []
-    for b in bs:
+    size_list = []  # list of (A, B)
+    for a, b in pairs:
         t = get_size_type(b)
         if t is None:
-            # 0 يكسر
             size_type = None
             size_list = []
             continue
         if t == size_type:
-            size_list.append(b)
+            size_list.append((a, b))
         else:
             size_type = t
-            size_list = [b]
-    # سلسلة اللون الحالية
+            size_list = [(a, b)]
+    # سلسلة اللون الحالية - بدون انقطاع
     color_type = None
     color_list = []
-    for b in bs:
+    for a, b in pairs:
         t = get_color_type(b)
         if t is None:
             color_type = None
             color_list = []
             continue
         if t == color_type:
-            color_list.append(b)
+            color_list.append((a, b))
         else:
             color_type = t
-            color_list = [b]
+            color_list = [(a, b)]
     return {
         "size_type": size_type, "size_list": size_list, "size_count": len(size_list),
         "color_type": color_type, "color_list": color_list, "color_count": len(color_list),
-        "all_bs": bs,
+        "pairs": pairs,
     }
 
 def get_pattern(history: list[int]):
-    # بس اللي سلسلته الحالية وصلت 4 أو أكثر
-    recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
-    all_a = set()
-    for i in range(len(recent) - 1):
-        all_a.add(recent[i])
     out = {}
-    for a in sorted(all_a):
-        st = get_streaks_for_a(history, a)
+    for center in range(37):
+        st = get_streaks_for_neighbor(history, center)
         entry = {}
-        if st["size_count"] >= 4:
+        if st["size_count"] >= 3:
             entry["size"] = (st["size_type"], st["size_list"])
-        if st["color_count"] >= 4:
+        if st["color_count"] >= 3:
             entry["color"] = (st["color_type"], st["color_list"])
         if entry:
-            out[a] = entry
+            out[center] = entry
     return out
 
 def format_pattern(history: list[int]) -> str:
     pattern = get_pattern(history)
     lines = [
-        f"🎯 <b>الفكرة - رقم يرجع ومعاه نفس الشي 4 مرات ورا بعض خلال 250 لفة:</b>",
-        "القاعدة: A -> B مباشرة، و B يكون نفس الشي 4 مرات ورا بعض بدون انقطاع. إذا جا شي مختلف بالنص، ينمسح ويرجع من صفر.",
+        f"🎯 <b>الفكرة - النيبر (5 أرقام) -> كبير / صغير / أحمر / أسود، 3 مرات ورا بعض خلال 250 لفة:</b>",
+        "النيبر = الرقم + 2 يمين + 2 يسار على الدولاب. مثال نيبر 6 = 17 - 34 - 6 - 27 - 13",
+        "القاعدة: إذا راح أي رقم من النيبر، اللي بعده يكون نفس النوع 3 مرات ورا بعض بدون انقطاع. إذا جا شي مختلف بالنص، ينمسح ويرجع من صفر.",
         "الحجم لحاله: كبير / صغير - اللون لحاله: أحمر / أسود - 0 يكسر الاثنين",
-        "⚠️ إذا A كمل 4 مرات ورا بعض، لا تلعب الحين. انتظر لما A نفسه يرجع ويطيح، بعدين العب على النوع بعده."
+        "⚠️ إذا النيبر كمل 3 مرات، لا تلعب الحين. انتظر لما أي رقم من النيبر يرجع ويطيح، بعدين العب على النوع بعده."
     ]
     if not pattern:
-        lines.append("❌ فاضي - مافي رقم وصل 4 مرات ورا بعض بدون انقطاع للحين")
+        lines.append("❌ فاضي - مافي نيبر وصل 3 مرات ورا بعض بدون انقطاع للحين")
     else:
         def max_count(item):
             vals = []
             for v in item[1].values():
                 vals.append(len(v[1]))
             return max(vals) if vals else 0
-        sorted_a = sorted(pattern.items(), key=max_count, reverse=True)
-        for a, entry in sorted_a:
-            lines.append(f"{format_number_with_line(a)}\n• الرقم <b>{a}</b>:")
+        sorted_c = sorted(pattern.items(), key=max_count, reverse=True)
+        for center, entry in sorted_c:
+            lines.append(f"\n{format_number_with_line(center)}\n• <b>نيبر {center}</b> ({get_neighbor_group_txt(center)}):")
             if "size" in entry:
                 t, lst = entry["size"]
-                bs_txt = " , ".join([f"{a} -> {b}" for b in lst])
-                lines.append(f"  ✅ <b>{a} -> {size_name(t)}</b> ورا بعض <b>{len(lst)} مرات</b> بدون انقطاع: {bs_txt}")
-                lines.append(f"  👉 إذا رجع {a} وطاح، العب على: {size_name(t)} بعده")
+                bs_txt = " , ".join([f"{a} -> {b}" for a, b in lst])
+                lines.append(f"  ✅ <b>نيبر {center} -> {size_name(t)}</b> ورا بعض <b>{len(lst)} مرات</b> بدون انقطاع: {bs_txt}")
+                lines.append(f"  👉 إذا طاح أي رقم من نيبر {center}، العب على: {size_name(t)} بعده")
             if "color" in entry:
                 t, lst = entry["color"]
-                bs_txt = " , ".join([f"{a} -> {b}" for b in lst])
-                lines.append(f"  ✅ <b>{a} -> {color_name(t)}</b> ورا بعض <b>{len(lst)} مرات</b> بدون انقطاع: {bs_txt}")
-                lines.append(f"  👉 إذا رجع {a} وطاح، العب على: {color_name(t)} بعده")
+                bs_txt = " , ".join([f"{a} -> {b}" for a, b in lst])
+                lines.append(f"  ✅ <b>نيبر {center} -> {color_name(t)}</b> ورا بعض <b>{len(lst)} مرات</b> بدون انقطاع: {bs_txt}")
+                lines.append(f"  👉 إذا طاح أي رقم من نيبر {center}، العب على: {color_name(t)} بعده")
     return "\n".join(lines)
 
 def analyze_all(history: list[int]) -> str:
@@ -297,7 +309,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة:\n  رقم A يطيح، وبعده مباشرة B\n  B يكون نفس الشي 4 مرات ورا بعض بدون انقطاع\n  إذا جا شي مختلف بالنص، ينمسح ويرجع من صفر\n  الحجم: كبير 19-36 / صغير 1-18\n  اللون: أحمر 🔴 / أسود ⚫\n  مثال: 32 -> كبير 4 ورا بعض\n\n• التنبيه الصح:\n  لما A نفسه يطيح، يجيك تنبيه: العب على النوع بعده\n  لأن اللي بعده للحين ما طاح\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>الحجم 📏:</b>\nصغير 1-18 - كبير 19-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة:\n  النيبر = 5 أرقام: الرقم + 2 يمين + 2 يسار على الدولاب\n  مثال نيبر 6 = 17 - 34 - 6 - 27 - 13\n  إذا راح أي رقم من النيبر، اللي بعده يكون نفس النوع 3 مرات ورا بعض بدون انقطاع\n  إذا جا شي مختلف بالنص، ينمسح ويرجع من صفر\n  الحجم: كبير 19-36 / صغير 1-18\n  اللون: أحمر 🔴 / أسود ⚫\n  مثال: نيبر 6 -> كبير 3 ورا بعض\n\n• التنبيه الصح:\n  لما أي رقم من النيبر يطيح، يجيك تنبيه: العب على النوع بعده\n  لأن اللي بعده للحين ما طاح\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>الحجم 📏:</b>\nصغير 1-18 - كبير 19-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -317,52 +329,51 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً."); return
     if is_green: send_green_alert(chat_id, number)
 
-    # ===== 1. التنبيه الأساسي: الرقم نفسه طاح الحين =====
+    # ===== 1. التنبيه الأساسي: رقم من النيبر طاح الحين =====
     # نحسب السلسلة من السجل القديم، قبل ما نضيف الرقم الجديد
-    # لأن الرقم الجديد هو A، واللي بعده للحين ما طاح
-    st_before = get_streaks_for_a(history, number)
-    playable = []
-    if st_before["size_count"] >= 4:
-        playable.append(("size", st_before["size_type"], st_before["size_list"]))
-    if st_before["color_count"] >= 4:
-        playable.append(("color", st_before["color_type"], st_before["color_list"]))
+    # لأن الرقم الجديد هو من النيبر، واللي بعده للحين ما طاح
+    # الرقم الواحد يدخل في 5 نيبرات، فنفحصهم كلهم
+    centers = get_centers_for_number(number)
+    playable = []  # (center, kind, type, list)
+    for center in centers:
+        st = get_streaks_for_neighbor(history, center)
+        if st["size_count"] >= 3:
+            playable.append((center, "size", st["size_type"], st["size_list"]))
+        if st["color_count"] >= 3:
+            playable.append((center, "color", st["color_type"], st["color_list"]))
 
-    # ===== 2. هل الزوج اللي قبله كمل المرة الرابعة بالضبط؟ معلومة فقط =====
+    # ===== 2. هل الزوج اللي قبله كمل المرة الثالثة بالضبط؟ معلومة فقط =====
     prev_num = history[-1] if history else None
     history.append(number)
     save_user(chat_id, history=history, loss_streak=0, pending_avoid=[])
     completed_info = ""
     if prev_num is not None:
-        st_after = get_streaks_for_a(history, prev_num)
+        # الرقم اللي قبله كان من نيبر أي مركز؟
+        prev_centers = get_centers_for_number(prev_num)
         just_completed = []
-        # كمل بالضبط 4، مو 5 أو 6، عشان ما يكرر التنبيه كل لفة
-        if st_after["size_count"] == 4:
-            just_completed.append(("size", st_after["size_type"], st_after["size_list"]))
-        if st_after["color_count"] == 4:
-            just_completed.append(("color", st_after["color_type"], st_after["color_list"]))
+        for center in prev_centers:
+            st_after = get_streaks_for_neighbor(history, center)
+            if st_after["size_count"] == 3:
+                just_completed.append((center, "size", st_after["size_type"], st_after["size_list"]))
+            if st_after["color_count"] == 3:
+                just_completed.append((center, "color", st_after["color_type"], st_after["color_list"]))
         if just_completed:
             parts = []
-            for kind, t, lst in just_completed:
-                bs_txt = " , ".join([f"{prev_num} -> {b}" for b in lst])
-                if kind == "size":
-                    name = size_name(t)
-                else:
-                    name = color_name(t)
-                parts.append(f"• <b>{prev_num} -> {name}</b> كمل <b>4 مرات ورا بعض</b> بدون انقطاع: {bs_txt}\n  ⏳ لا تلعب الحين، لأن {number} طاح خلاص. انتظر لما {prev_num} يرجع ويطيح، بعدين العب على {name} بعده")
-            completed_info = f"\n\nℹ️ <b>الفكرة كملت 4 مرات ورا بعض (معلومة فقط):</b>\n" + "\n".join(parts)
+            for center, kind, t, lst in just_completed:
+                bs_txt = " , ".join([f"{a} -> {b}" for a, b in lst])
+                name = size_name(t) if kind == "size" else color_name(t)
+                parts.append(f"• <b>نيبر {center} ({get_neighbor_group_txt(center)}) -> {name}</b> كمل <b>3 مرات ورا بعض</b> بدون انقطاع: {bs_txt}\n  ⏳ لا تلعب الحين، لأن {number} طاح خلاص. انتظر لما أي رقم من نيبر {center} يرجع ويطيح، بعدين العب على {name} بعده")
+            completed_info = f"\n\nℹ️ <b>الفكرة كملت 3 مرات ورا بعض (معلومة فقط):</b>\n" + "\n".join(parts)
 
     msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number}\n📚 المجموع: {len(history)}"
 
     if playable:
         parts = []
-        for kind, t, lst in playable:
-            bs_txt = " , ".join([f"{number} -> {b}" for b in lst])
-            if kind == "size":
-                name = size_name(t)
-            else:
-                name = color_name(t)
-            parts.append(f"• <b>{number} -> {name}</b> صاير <b>{len(lst)} مرات ورا بعض</b> من قبل بدون انقطاع: {bs_txt}\n  👉 العب على: {name} بعده")
-        msg += f"\n\n🎯🎯🎯🎯🎯🎯🎯🎯\n<b>🎯 تنبيه! {number} طاح الحين - العب بعده!</b>\n🎯🎯🎯🎯🎯🎯🎯🎯\n{format_number_with_line(number)}\n" + "\n".join(parts) + f"\n\n⚡ <b>العب الحين على اللفة الجاية، لأن اللي بعد {number} للحين ما طاح</b>"
+        for center, kind, t, lst in playable:
+            bs_txt = " , ".join([f"{a} -> {b}" for a, b in lst])
+            name = size_name(t) if kind == "size" else color_name(t)
+            parts.append(f"• <b>نيبر {center} ({get_neighbor_group_txt(center)}) -> {name}</b> صاير <b>{len(lst)} مرات ورا بعض</b> من قبل بدون انقطاع: {bs_txt}\n  👉 العب على: {name} بعده")
+        msg += f"\n\n🎯🎯🎯🎯🎯🎯🎯🎯\n<b>🎯 تنبيه! {number} طاح الحين - هو من نيبر - العب بعده!</b>\n🎯🎯🎯🎯🎯🎯🎯🎯\n{format_number_with_line(number)}\n" + "\n".join(parts) + f"\n\n⚡ <b>العب الحين على اللفة الجاية، لأن اللي بعد {number} للحين ما طاح</b>"
 
     msg += completed_info
     send(chat_id, msg)
