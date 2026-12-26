@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V387 (250 Spins, A -> same type 4 times, Alert when A itself comes)."""
+"""Roulette bot — V389 (250 Spins, A -> 4 in a row streak, break resets)."""
 from __future__ import annotations
 
 import hmac
@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V387"
+BOT_VERSION = "V389"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -75,84 +75,133 @@ def is_big(n: int) -> bool:
 def is_small(n: int) -> bool:
     return 1 <= n <= 18
 
-# ================= الفكرة =================
-# A يطيح، وبعده مباشرة B
-# B يكون نفس النوع 4 مرات خلال 250 لفة
-# ✅ 23 -> 35 كبير (1)
-# ✅ 23 -> 20 كبير (2)
-# ✅ 23 -> 35 كبير (3)
-# ✅ 23 -> 32 كبير (4) = 23 -> كبير 4 مرات = الفكرة كملت
-# ❌ الغلط القديم: بعد ما طاح 32، كنا نقول العب بعد 23 - و 23 راح خلاص
-# ✅ الصح الحين: لما 23 نفسه يرجع ويطيح، نقول العب كبير بعده
-# لأن 23 طاح الحين، واللي بعده للحين ما طاح، فتقدر تلعب عليه
-# الأنواع: كبير / صغير / أحمر / أسود
-CATEGORIES = ["big", "small", "red", "black"]
-def category_name(cat: str) -> str:
-    if cat == "big": return "كبير 19-36"
-    if cat == "small": return "صغير 1-18"
-    if cat == "red": return "🔴 أحمر"
-    if cat == "black": return "⚫ أسود"
-    return cat
-def matches_category(n: int, cat: str) -> bool:
-    if cat == "big": return is_big(n)
-    if cat == "small": return is_small(n)
-    if cat == "red": return n in RED_NUMBERS
-    if cat == "black": return n in BLACK_NUMBERS
-    return False
+# ================= الفكرة - ورا بعض بدون انقطاع =================
+# لازم 4 مرات ورا بعض، بدون أي شي مختلف بينهم
+# إذا جا شي مختلف بالنص، ينمسح ويرجع من صفر
+# ✅ 32 -> 30 كبير (1)
+# ✅ 32 -> 25 كبير (2)
+# ✅ 32 -> 36 كبير (3)
+# ✅ 32 -> 22 كبير (4) = 32 -> كبير 4 ورا بعض
+# ❌ 32 -> 30 كبير (1)
+# ❌ 32 -> 25 كبير (2)
+# ❌ 32 -> 5 صغير <- انقطع! ينمسح
+# ❌ 32 -> 36 كبير (1 من جديد)
+# ❌ 32 -> 22 كبير (2 من جديد) = بس 2، ما يعرضه
+# نفس الشي اللون:
+# ✅ 32 -> 1 أحمر، 32 -> 7 أحمر، 32 -> 19 أحمر، 32 -> 30 أحمر = 4 أحمر ورا بعض
+# ❌ 32 -> 1 أحمر، 32 -> 7 أحمر، 32 -> 2 أسود <- انقطع! ينمسح، يرجع من 1
+# الحجم لحاله، واللون لحاله:
+# 32 -> كبير أحمر، 32 -> كبير أسود = الحجم ما انقطع (كلهم كبار) ✅
+# لكن اللون انقطع (أحمر ثم أسود) ❌
+# 0 يكسر الاثنين، لأنه لا كبير ولا صغير، ولا أحمر ولا أسود
+def get_size_type(n: int):
+    if n == 0: return None
+    return "big" if is_big(n) else "small"
+def get_color_type(n: int):
+    if n in RED_NUMBERS: return "red"
+    if n in BLACK_NUMBERS: return "black"
+    return None
+def size_name(t: str) -> str:
+    if t == "big": return "كبير 19-36"
+    if t == "small": return "صغير 1-18"
+    return t
+def color_name(t: str) -> str:
+    if t == "red": return "🔴 أحمر"
+    if t == "black": return "⚫ أسود"
+    return t
+
+def get_streaks_for_a(history: list[int], a_target: int):
+    # يرجع السلسلة الحالية فقط، آخر سلسلة بدون انقطاع
+    # مثال: 32 -> كبير، كبير، صغير، كبير، كبير
+    # السلسلة الحالية للحجم = 2 كبار فقط، لأن الصغير كسر اللي قبله
+    recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
+    # نجمع كل الـ B اللي بعد A بالترتيب
+    bs = []
+    for i in range(len(recent) - 1):
+        if recent[i] == a_target:
+            bs.append(recent[i+1])
+    # سلسلة الحجم الحالية
+    size_type = None
+    size_list = []
+    for b in bs:
+        t = get_size_type(b)
+        if t is None:
+            # 0 يكسر
+            size_type = None
+            size_list = []
+            continue
+        if t == size_type:
+            size_list.append(b)
+        else:
+            size_type = t
+            size_list = [b]
+    # سلسلة اللون الحالية
+    color_type = None
+    color_list = []
+    for b in bs:
+        t = get_color_type(b)
+        if t is None:
+            color_type = None
+            color_list = []
+            continue
+        if t == color_type:
+            color_list.append(b)
+        else:
+            color_type = t
+            color_list = [b]
+    return {
+        "size_type": size_type, "size_list": size_list, "size_count": len(size_list),
+        "color_type": color_type, "color_list": color_list, "color_count": len(color_list),
+        "all_bs": bs,
+    }
 
 def get_pattern(history: list[int]):
+    # بس اللي سلسلته الحالية وصلت 4 أو أكثر
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
-    all_data = {}
+    all_a = set()
     for i in range(len(recent) - 1):
-        a = recent[i]
-        b = recent[i+1]
-        if a not in all_data:
-            all_data[a] = {c: [] for c in CATEGORIES}
-        for cat in CATEGORIES:
-            if matches_category(b, cat):
-                all_data[a][cat].append(b)
+        all_a.add(recent[i])
     out = {}
-    for a, cats in all_data.items():
-        filtered = {}
-        for cat, bs in cats.items():
-            if len(bs) >= 4:
-                filtered[cat] = bs
-        if filtered:
-            out[a] = filtered
+    for a in sorted(all_a):
+        st = get_streaks_for_a(history, a)
+        entry = {}
+        if st["size_count"] >= 4:
+            entry["size"] = (st["size_type"], st["size_list"])
+        if st["color_count"] >= 4:
+            entry["color"] = (st["color_type"], st["color_list"])
+        if entry:
+            out[a] = entry
     return out
-
-def get_counts_for_a(history: list[int], a_target: int):
-    recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
-    counts = {c: [] for c in CATEGORIES}
-    for i in range(len(recent) - 1):
-        a = recent[i]
-        b = recent[i+1]
-        if a != a_target:
-            continue
-        for cat in CATEGORIES:
-            if matches_category(b, cat):
-                counts[cat].append(b)
-    return counts
 
 def format_pattern(history: list[int]) -> str:
     pattern = get_pattern(history)
     lines = [
-        f"🎯 <b>الفكرة - رقم يرجع ومعاه نفس الشي 4 مرات خلال 250 لفة:</b>",
-        "القاعدة: A -> B مباشرة، و B يكون نفس النوع 4 مرات: كلهم كبار، أو كلهم صغار، أو كلهم أحمر، أو كلهم أسود",
-        "⚠️ ملاحظة: إذا A كمل 4 مرات، لا تلعب الحين. انتظر لما A نفسه يرجع ويطيح، بعدين العب على النوع بعده."
+        f"🎯 <b>الفكرة - رقم يرجع ومعاه نفس الشي 4 مرات ورا بعض خلال 250 لفة:</b>",
+        "القاعدة: A -> B مباشرة، و B يكون نفس الشي 4 مرات ورا بعض بدون انقطاع. إذا جا شي مختلف بالنص، ينمسح ويرجع من صفر.",
+        "الحجم لحاله: كبير / صغير - اللون لحاله: أحمر / أسود - 0 يكسر الاثنين",
+        "⚠️ إذا A كمل 4 مرات ورا بعض، لا تلعب الحين. انتظر لما A نفسه يرجع ويطيح، بعدين العب على النوع بعده."
     ]
     if not pattern:
-        lines.append("❌ فاضي - مافي رقم وصل 4 مرات نفس الشي للحين")
+        lines.append("❌ فاضي - مافي رقم وصل 4 مرات ورا بعض بدون انقطاع للحين")
     else:
         def max_count(item):
-            return max(len(v) for v in item[1].values())
+            vals = []
+            for v in item[1].values():
+                vals.append(len(v[1]))
+            return max(vals) if vals else 0
         sorted_a = sorted(pattern.items(), key=max_count, reverse=True)
-        for a, cats in sorted_a:
+        for a, entry in sorted_a:
             lines.append(f"{format_number_with_line(a)}\n• الرقم <b>{a}</b>:")
-            for cat, bs in cats.items():
-                bs_txt = " , ".join([f"{a} -> {b}" for b in bs])
-                lines.append(f"  ✅ <b>{a} -> {category_name(cat)}</b> تكرر <b>{len(bs)} مرات</b>: {bs_txt}")
-                lines.append(f"  👉 إذا رجع {a} وطاح، العب على: {category_name(cat)} بعده")
+            if "size" in entry:
+                t, lst = entry["size"]
+                bs_txt = " , ".join([f"{a} -> {b}" for b in lst])
+                lines.append(f"  ✅ <b>{a} -> {size_name(t)}</b> ورا بعض <b>{len(lst)} مرات</b> بدون انقطاع: {bs_txt}")
+                lines.append(f"  👉 إذا رجع {a} وطاح، العب على: {size_name(t)} بعده")
+            if "color" in entry:
+                t, lst = entry["color"]
+                bs_txt = " , ".join([f"{a} -> {b}" for b in lst])
+                lines.append(f"  ✅ <b>{a} -> {color_name(t)}</b> ورا بعض <b>{len(lst)} مرات</b> بدون انقطاع: {bs_txt}")
+                lines.append(f"  👉 إذا رجع {a} وطاح، العب على: {color_name(t)} بعده")
     return "\n".join(lines)
 
 def analyze_all(history: list[int]) -> str:
@@ -248,7 +297,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة:\n  رقم A يطيح، وبعده مباشرة B\n  B يكون نفس النوع 4 مرات خلال 250 لفة\n  الأنواع: كبير 19-36 / صغير 1-18 / أحمر 🔴 / أسود ⚫\n  مثال: 23 -> كبير 4 مرات\n\n• التنبيه الصح:\n  لما A نفسه يطيح، يجيك تنبيه: العب على النوع بعده\n  لأن اللي بعده للحين ما طاح\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>الحجم 📏:</b>\nصغير 1-18 - كبير 19-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة:\n  رقم A يطيح، وبعده مباشرة B\n  B يكون نفس الشي 4 مرات ورا بعض بدون انقطاع\n  إذا جا شي مختلف بالنص، ينمسح ويرجع من صفر\n  الحجم: كبير 19-36 / صغير 1-18\n  اللون: أحمر 🔴 / أسود ⚫\n  مثال: 32 -> كبير 4 ورا بعض\n\n• التنبيه الصح:\n  لما A نفسه يطيح، يجيك تنبيه: العب على النوع بعده\n  لأن اللي بعده للحين ما طاح\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>الحجم 📏:</b>\nصغير 1-18 - كبير 19-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -269,43 +318,51 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     if is_green: send_green_alert(chat_id, number)
 
     # ===== 1. التنبيه الأساسي: الرقم نفسه طاح الحين =====
-    # نحسب من السجل القديم، قبل ما نضيف الرقم الجديد
+    # نحسب السلسلة من السجل القديم، قبل ما نضيف الرقم الجديد
     # لأن الرقم الجديد هو A، واللي بعده للحين ما طاح
-    counts_before = get_counts_for_a(history, number)
+    st_before = get_streaks_for_a(history, number)
     playable = []
-    for cat in CATEGORIES:
-        if len(counts_before[cat]) >= 4:
-            playable.append(cat)
+    if st_before["size_count"] >= 4:
+        playable.append(("size", st_before["size_type"], st_before["size_list"]))
+    if st_before["color_count"] >= 4:
+        playable.append(("color", st_before["color_type"], st_before["color_list"]))
 
-    # ===== 2. هل الزوج اللي قبله كمل 4 مرات؟ معلومة فقط، مو للعب الحين =====
+    # ===== 2. هل الزوج اللي قبله كمل المرة الرابعة بالضبط؟ معلومة فقط =====
     prev_num = history[-1] if history else None
     history.append(number)
     save_user(chat_id, history=history, loss_streak=0, pending_avoid=[])
     completed_info = ""
     if prev_num is not None:
-        counts_after = get_counts_for_a(history, prev_num)
+        st_after = get_streaks_for_a(history, prev_num)
         just_completed = []
-        for cat in CATEGORIES:
-            if len(counts_after[cat]) == 4 and matches_category(number, cat):
-                just_completed.append(cat)
+        # كمل بالضبط 4، مو 5 أو 6، عشان ما يكرر التنبيه كل لفة
+        if st_after["size_count"] == 4:
+            just_completed.append(("size", st_after["size_type"], st_after["size_list"]))
+        if st_after["color_count"] == 4:
+            just_completed.append(("color", st_after["color_type"], st_after["color_list"]))
         if just_completed:
             parts = []
-            for cat in just_completed:
-                bs = counts_after[cat]
-                bs_txt = " , ".join([f"{prev_num} -> {b}" for b in bs])
-                parts.append(f"• <b>{prev_num} -> {category_name(cat)}</b> كمل <b>4 مرات</b>: {bs_txt}\n  ⏳ لا تلعب الحين، لأن {number} طاح خلاص. انتظر لما {prev_num} يرجع ويطيح، بعدين العب على {category_name(cat)} بعده")
-            completed_info = f"\n\nℹ️ <b>الفكرة كملت 4 مرات (معلومة فقط):</b>\n" + "\n".join(parts)
+            for kind, t, lst in just_completed:
+                bs_txt = " , ".join([f"{prev_num} -> {b}" for b in lst])
+                if kind == "size":
+                    name = size_name(t)
+                else:
+                    name = color_name(t)
+                parts.append(f"• <b>{prev_num} -> {name}</b> كمل <b>4 مرات ورا بعض</b> بدون انقطاع: {bs_txt}\n  ⏳ لا تلعب الحين، لأن {number} طاح خلاص. انتظر لما {prev_num} يرجع ويطيح، بعدين العب على {name} بعده")
+            completed_info = f"\n\nℹ️ <b>الفكرة كملت 4 مرات ورا بعض (معلومة فقط):</b>\n" + "\n".join(parts)
 
     msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number}\n📚 المجموع: {len(history)}"
 
-    # التنبيه اللي تقدر تلعب عليه فعلاً
     if playable:
         parts = []
-        for cat in playable:
-            bs = counts_before[cat]
-            bs_txt = " , ".join([f"{number} -> {b}" for b in bs])
-            parts.append(f"• <b>{number} -> {category_name(cat)}</b> صاير <b>{len(bs)} مرات</b> من قبل: {bs_txt}\n  👉 العب على: {category_name(cat)} بعده")
-        msg += f"\n\n🎯🎯🎯🎯🎯🎯🎯🎯\n<b>🎯 تنبيه! {number} طاح الحين - العب بعده!</b>\n🎯🎯🎯🎯🎯🎯🎯🎯\n{format_number_with_line(number)}\n" + "\n".join(parts) + "\n\n⚡ <b>العب الحين على اللفة الجاية، لأن اللي بعد {number} للحين ما طاح</b>"
+        for kind, t, lst in playable:
+            bs_txt = " , ".join([f"{number} -> {b}" for b in lst])
+            if kind == "size":
+                name = size_name(t)
+            else:
+                name = color_name(t)
+            parts.append(f"• <b>{number} -> {name}</b> صاير <b>{len(lst)} مرات ورا بعض</b> من قبل بدون انقطاع: {bs_txt}\n  👉 العب على: {name} بعده")
+        msg += f"\n\n🎯🎯🎯🎯🎯🎯🎯🎯\n<b>🎯 تنبيه! {number} طاح الحين - العب بعده!</b>\n🎯🎯🎯🎯🎯🎯🎯🎯\n{format_number_with_line(number)}\n" + "\n".join(parts) + f"\n\n⚡ <b>العب الحين على اللفة الجاية، لأن اللي بعد {number} للحين ما طاح</b>"
 
     msg += completed_info
     send(chat_id, msg)
