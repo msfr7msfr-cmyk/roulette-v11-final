@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V385 (250 Spins, A -> B same size + same color, A repeats twice + Green Alert)."""
+"""Roulette bot — V386 (250 Spins, A -> same type 4 times + Green Alert)."""
 from __future__ import annotations
 
 import hmac
@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V385"
+BOT_VERSION = "V386"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -70,66 +70,97 @@ def get_size_ar(s: str) -> str:
     return "صفر"
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
+def is_big(n: int) -> bool:
+    return 19 <= n <= 36
+def is_small(n: int) -> bool:
+    return 1 <= n <= 18
 
 # ================= الفكرة الجديدة فقط =================
 # A يطيح، وبعده مباشرة B
-# B لازم نفس حجم A + نفس لون A
-# ✅ 25 🔴 كبير -> 30 🔴 كبير
-# ✅ 20 ⚫ كبير -> 22 ⚫ كبير
-# ✅ 3 🔴 صغير -> 7 🔴 صغير
-# ✅ 2 ⚫ صغير -> 10 ⚫ صغير
-# ❌ 25 🔴 كبير -> 22 ⚫ كبير = اللون اختلف
-# ❌ 3 🔴 صغير -> 20 ⚫ كبير = الحجم واللون اختلفوا
-# ❌ 25 🔴 كبير -> 12 🔴 صغير = الحجم اختلف
-# ونفس A لازم يتكرر مرتين بهالشكل عشان يعرضه
-# مثال: 25 -> 30 كبير أحمر، وبعدين 25 -> 27 كبير أحمر = 25 تكرر مرتين
-# مثال: 3 -> 7 صغير أحمر، وبعدين 3 -> 5 صغير أحمر = 3 تكرر مرتين
-# الصفر 0 ما يدخل، لأنه لا كبير ولا صغير
-def is_valid_follow(a: int, b: int) -> bool:
-    if a == 0 or b == 0:
-        return False
-    # نفس الحجم: كبير -> كبير، أو صغير -> صغير
-    if get_size(a) != get_size(b):
-        return False
-    # نفس اللون: أحمر -> أحمر، أو أسود -> أسود
-    if get_color(a) != get_color(b):
-        return False
-    return True
+# B لازم يكون نفس النوع 4 مرات خلال 250 لفة
+# ✅ 29 -> 30 كبير (1)
+# ✅ 29 -> 25 كبير (2)
+# ✅ 29 -> 36 كبير (3)
+# ✅ 29 -> 22 كبير (4) = 29 -> كبير 4 مرات = يعرضه
+# ✅ 29 -> 5 صغير، 29 -> 12 صغير، 29 -> 3 صغير، 29 -> 7 صغير = 29 -> صغير 4 مرات
+# ✅ 29 -> 1 أحمر، 29 -> 7 أحمر، 29 -> 19 أحمر، 29 -> 30 أحمر = 29 -> أحمر 4 مرات
+# ✅ 29 -> 2 أسود، 29 -> 10 أسود، 29 -> 20 أسود، 29 -> 28 أسود = 29 -> أسود 4 مرات
+# ❌ 29 -> كبير مرتين + 29 -> صغير مرتين = مو نفس الشي 4 مرات
+# ❌ 29 -> كبير 3 مرات بس = نبي 4
+# بين كل مرة والثانية، الرقم يمشي طبيعي، عادي
+# الأنواع الأربعة: كبير / صغير / أحمر / أسود
+CATEGORIES = ["big", "small", "red", "black"]
+def category_name(cat: str) -> str:
+    if cat == "big": return "كبير 19-36"
+    if cat == "small": return "صغير 1-18"
+    if cat == "red": return "🔴 أحمر"
+    if cat == "black": return "⚫ أسود"
+    return cat
+def matches_category(n: int, cat: str) -> bool:
+    if cat == "big": return is_big(n)
+    if cat == "small": return is_small(n)
+    if cat == "red": return n in RED_NUMBERS
+    if cat == "black": return n in BLACK_NUMBERS
+    return False
 
 def get_pattern(history: list[int]):
-    # يرجع: {A: [(A, B1), (A, B2), ...]}
+    # يرجع: {A: {cat: [B1, B2, B3, B4...]}}
+    # بس اللي وصل 4 أو أكثر
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
-    by_a = {}
+    # نجمع الكل أول
+    all_data = {}
     for i in range(len(recent) - 1):
         a = recent[i]
         b = recent[i+1]
-        if is_valid_follow(a, b):
-            by_a.setdefault(a, []).append((a, b))
-    # بس اللي تكرر مرتين أو أكثر
+        if a not in all_data:
+            all_data[a] = {c: [] for c in CATEGORIES}
+        for cat in CATEGORIES:
+            if matches_category(b, cat):
+                all_data[a][cat].append(b)
+    # نفلتر بس اللي وصل 4
     out = {}
-    for a, pairs in by_a.items():
-        if len(pairs) >= 2:
-            out[a] = pairs
+    for a, cats in all_data.items():
+        filtered = {}
+        for cat, bs in cats.items():
+            if len(bs) >= 4:
+                filtered[cat] = bs
+        if filtered:
+            out[a] = filtered
     return out
+
+def get_counts_for_a(history: list[int], a_target: int):
+    # عدد المرات اللي A صار بعدها كل نوع
+    recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
+    counts = {c: [] for c in CATEGORIES}
+    for i in range(len(recent) - 1):
+        a = recent[i]
+        b = recent[i+1]
+        if a != a_target:
+            continue
+        for cat in CATEGORIES:
+            if matches_category(b, cat):
+                counts[cat].append(b)
+    return counts
 
 def format_pattern(history: list[int]) -> str:
     pattern = get_pattern(history)
     lines = [
-        f"🎯 <b>الفكرة الجديدة - رقم يرجع ومعاه نفس الحجم ونفس اللون:</b>",
-        "القاعدة: A -> B مباشرة، B نفس حجم A ونفس لونه، و A يتكرر مرتين بهالشكل"
+        f"🎯 <b>الفكرة - رقم يرجع ومعاه نفس الشي 4 مرات خلال 250 لفة:</b>",
+        "القاعدة: A -> B مباشرة، و B يكون نفس النوع 4 مرات: كلهم كبار، أو كلهم صغار، أو كلهم أحمر، أو كلهم أسود"
     ]
     if not pattern:
-        lines.append("❌ فاضي - مافي رقم تكرر مرتين بهالشكل للحين")
+        lines.append("❌ فاضي - مافي رقم وصل 4 مرات نفس الشي للحين")
     else:
         # نرتب من الأكثر تكراراً
-        sorted_a = sorted(pattern.items(), key=lambda x: len(x[1]), reverse=True)
-        for a, pairs in sorted_a:
-            a_color = get_color(a)
-            a_size = get_size(a)
-            lines.append(f"{format_number_with_line(a)}\n• الرقم <b>{a}</b> ({get_color_ar(a_color)} + {get_size_ar(a_size)}) تكرر <b>{len(pairs)} مرات</b> ومعاه نفس الحجم ونفس اللون:")
-            for _, b in pairs:
-                lines.append(f"  👉 {a} -> {b} ({get_color_ar(get_color(b))} + {get_size_ar(get_size(b))})")
-            lines.append(f"  ✅ العب على: {get_color_ar(a_color)} + {get_size_ar(a_size)} بعد {a}")
+        def max_count(item):
+            return max(len(v) for v in item[1].values())
+        sorted_a = sorted(pattern.items(), key=max_count, reverse=True)
+        for a, cats in sorted_a:
+            lines.append(f"{format_number_with_line(a)}\n• الرقم <b>{a}</b>:")
+            for cat, bs in cats.items():
+                bs_txt = " , ".join([f"{a} -> {b}" for b in bs])
+                lines.append(f"  ✅ <b>{a} -> {category_name(cat)}</b> تكرر <b>{len(bs)} مرات</b>: {bs_txt}")
+                lines.append(f"  👉 العب على: {category_name(cat)} بعد {a}")
     return "\n".join(lines)
 
 def analyze_all(history: list[int]) -> str:
@@ -225,7 +256,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة الجديدة فقط:\n  رقم A يطيح، وبعده مباشرة B\n  B نفس حجم A + نفس لونه\n  و A يتكرر مرتين بهالشكل\n  كبير -> كبير نفس اللون\n  صغير -> صغير نفس اللون\n  اللونين: أحمر 🔴 أو أسود ⚫\n  مثال: 25 🔴 كبير -> 30 🔴 كبير، وبعدين 25 -> 27 🔴 كبير\n  مثال: 3 🔴 صغير -> 7 🔴 صغير، وبعدين 3 -> 5 🔴 صغير\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>الحجم 📏:</b>\nصغير 1-18 - كبير 19-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة الجديدة فقط:\n  رقم A يطيح، وبعده مباشرة B\n  B يكون نفس النوع 4 مرات خلال 250 لفة\n  الأنواع: كبير 19-36 / صغير 1-18 / أحمر 🔴 / أسود ⚫\n  مثال: 29 -> كبير 4 مرات\n  مثال: 29 -> أحمر 4 مرات\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>الحجم 📏:</b>\nصغير 1-18 - كبير 19-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -244,20 +275,24 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     if len(history) < 10:
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً."); return
     if is_green: send_green_alert(chat_id, number)
-    # ===== هل آخر رقمين صاروا A -> B صحيح؟ وهل A تكرر مرتين؟ =====
+    # ===== هل آخر رقمين كملوا 4 مرات؟ =====
     prev_num = history[-1] if history else None
     history.append(number)
     save_user(chat_id, history=history, loss_streak=0, pending_avoid=[])
     alert = ""
-    if prev_num is not None and is_valid_follow(prev_num, number):
-        pattern = get_pattern(history)
-        if prev_num in pattern:
-            pairs = pattern[prev_num]
-            cnt = len(pairs)
-            a_color = get_color(prev_num)
-            a_size = get_size(prev_num)
-            pairs_txt = ", ".join([f"{a} -> {b}" for a, b in pairs])
-            alert = f"\n\n🎯 <b>تنبيه! الفكرة كملت!</b>\n{format_number_with_line(prev_num)} ➡️ {format_number_with_line(number)}\n• الرقم <b>{prev_num}</b> ({get_color_ar(a_color)} + {get_size_ar(a_size)}) تكرر <b>{cnt} مرات</b> ومعاه نفس الحجم ونفس اللون:\n• {pairs_txt}\n👉 العب على: {get_color_ar(a_color)} + {get_size_ar(a_size)} بعد {prev_num}"
+    if prev_num is not None:
+        counts = get_counts_for_a(history, prev_num)
+        completed = []
+        for cat in CATEGORIES:
+            if len(counts[cat]) >= 4 and matches_category(number, cat):
+                completed.append(cat)
+        if completed:
+            parts = []
+            for cat in completed:
+                bs = counts[cat]
+                bs_txt = " , ".join([f"{prev_num} -> {b}" for b in bs])
+                parts.append(f"• <b>{prev_num} -> {category_name(cat)}</b> تكرر <b>{len(bs)} مرات</b>: {bs_txt}\n  👉 العب على: {category_name(cat)} بعد {prev_num}")
+            alert = f"\n\n🎯 <b>تنبيه! الفكرة كملت 4 مرات!</b>\n{format_number_with_line(prev_num)} ➡️ {format_number_with_line(number)}\n" + "\n".join(parts)
     msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number}\n📚 المجموع: {len(history)}"
     msg += alert
     send(chat_id, msg)
