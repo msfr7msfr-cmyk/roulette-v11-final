@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V397 (Red -> 7 Strong of Column 3, Black -> 8 Strong of Column 2)."""
+"""Roulette bot — V398 (Only if number is in Strong list, say Play)."""
 from __future__ import annotations
 
 import hmac
@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V397"
+BOT_VERSION = "V398"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -32,16 +32,13 @@ HTTP = requests.Session()
 RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
 BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33, 35}
 
-# ===== الفكرة الجديدة - V397 - بدون الضعيف =====
-# 🔴 أحمر -> عمود 3، بس القوي (7 أرقام)
-# شلنا الضعيف: 15 (0 مرة) - 27 (1 مرة) - 9 - 18 - 30 (3 مرات)
-COL3_STRONG = [3, 6, 12, 21, 24, 33, 36]
-COL3_WEAK = [9, 15, 18, 27, 30]
-
-# ⚫ أسود -> عمود 2، بس القوي (8 أرقام)
-# شلنا الضعيف: 17 (4 مرات) - 5 - 8 - 29 (5 مرات)
+# ===== الفكرة - V398 - اللي مو موجود لا يقول العب =====
+# عمود 2 القوي - 8 أرقام
 COL2_STRONG = [2, 11, 14, 20, 23, 26, 32, 35]
-COL2_WEAK = [5, 8, 17, 29]
+# عمود 3 القوي - 7 أرقام
+COL3_STRONG = [3, 6, 12, 21, 24, 33, 36]
+# كل الأرقام القوية مع بعض - 15 رقم
+ALL_STRONG = COL2_STRONG + COL3_STRONG
 
 COL1 = [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34]
 COL2 = [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35]
@@ -82,48 +79,34 @@ def get_column(n: int) -> int:
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
-def get_target_for_color(color: str):
-    # 🔴 أحمر -> 7 أرقام قوية من عمود 3
-    # ⚫ أسود -> 8 أرقام قوية من عمود 2
-    if color == "RED":
-        return {"kind": "RED", "col": 3, "numbers": COL3_STRONG, "label": "عمود 3 - القوي فقط (7 أرقام)"}
-    if color == "BLACK":
-        return {"kind": "BLACK", "col": 2, "numbers": COL2_STRONG, "label": "عمود 2 - القوي فقط (8 أرقام)"}
+def get_target_for_number(n: int):
+    # القاعدة الجديدة: اللي مو موجود لا يقول العب
+    # إذا الرقم نفسه في القائمة القوية، نلعب على عموده القوي
+    # إذا مو موجود، نرجع None = لا تلعب
+    if n in COL2_STRONG:
+        return {"col": 2, "numbers": COL2_STRONG, "label": "عمود 2 - القوي فقط (8 أرقام)"}
+    if n in COL3_STRONG:
+        return {"col": 3, "numbers": COL3_STRONG, "label": "عمود 3 - القوي فقط (7 أرقام)"}
     return None
 
 def analyze_all(history: list[int]) -> str:
     if not history:
         return "❌ لا توجد بيانات كافية."
-    red = [n for n in history if get_color(n) == "RED"]
-    black = [n for n in history if get_color(n) == "BLACK"]
-    red_col = {1: 0, 2: 0, 3: 0}
-    black_col = {1: 0, 2: 0, 3: 0}
-    for n in red: red_col[get_column(n)] += 1
-    for n in black: black_col[get_column(n)] += 1
-    # قوة الأرقام القوية
     freq = {}
     for n in history: freq[n] = freq.get(n, 0) + 1
     col2_strong_total = sum(freq.get(n, 0) for n in COL2_STRONG)
     col3_strong_total = sum(freq.get(n, 0) for n in COL3_STRONG)
     return "\n".join([
-        f"🎯 <b>الفكرة - V397 - بدون الضعيف:</b>",
-        f"\n🔴 <b>الأحمر - طاح {len(red)} مرة:</b>",
-        f"• عمود 3 = {red_col[3]} مرة 🔥 ← الأول",
-        f"• عمود 1 = {red_col[1]} مرة",
-        f"• عمود 2 = {red_col[2]} مرة",
-        f"👉 <b>إذا طاح أحمر، العب: 7 أرقام قوية من عمود 3</b>",
-        f"  3 - 6 - 12 - 21 - 24 - 33 - 36",
-        f"  مجموعها في التاريخ: {col3_strong_total} مرة",
-        f"  ❌ شلنا الضعيف: 9 - 15 - 18 - 27 - 30",
-        f"\n⚫ <b>الأسود - طاح {len(black)} مرة:</b>",
-        f"• عمود 2 = {black_col[2]} مرة 🔥🔥 ← الأول",
-        f"• عمود 3 = {black_col[3]} مرة",
-        f"• عمود 1 = {black_col[1]} مرة",
-        f"👉 <b>إذا طاح أسود، العب: 8 أرقام قوية من عمود 2</b>",
+        f"🎯 <b>الفكرة - V398 - اللي مو موجود لا يقول العب:</b>",
+        f"\n<b>الأرقام القوية فقط - 15 رقم:</b>",
+        f"\n⚫ <b>عمود 2 القوي (8 أرقام) - مجموعها {col2_strong_total} مرة:</b>",
         f"  2 - 11 - 14 - 20 - 23 - 26 - 32 - 35",
-        f"  مجموعها في التاريخ: {col2_strong_total} مرة",
-        f"  ❌ شلنا الضعيف: 5 - 8 - 17 - 29",
-        f"\n⚠️ العب على اللفة الجاية بس، لأن اللي بعد اللون للحين ما طاح.",
+        f"\n🔴 <b>عمود 3 القوي (7 أرقام) - مجموعها {col3_strong_total} مرة:</b>",
+        f"  3 - 6 - 12 - 21 - 24 - 33 - 36",
+        f"\n<b>القاعدة:</b>",
+        f"✅ إذا طاح رقم من هالـ 15، البوت يقول: العب على عموده القوي",
+        f"❌ إذا طاح رقم مو من هالـ 15 (مثل 22)، البوت يقول: لا تلعب، انتظر",
+        f"\n⚠️ العب على اللفة الجاية بس.",
     ])
 
 def parse_numbers(text: str) -> list[int]:
@@ -214,7 +197,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة الجديدة - بدون الضعيف:\n  🔴 إذا طاح أحمر -> العب 7 أرقام قوية من عمود 3\n  3-6-12-21-24-33-36\n  ❌ شلنا: 9-15-18-27-30\n\n  ⚫ إذا طاح أسود -> العب 8 أرقام قوية من عمود 2\n  2-11-14-20-23-26-32-35\n  ❌ شلنا: 5-8-17-29\n\n• التنبيه الصح:\n  لما يطيح اللون، يجيك تنبيه: العب على عموده بعده\n  لأن اللي بعده للحين ما طاح\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• القاعدة الجديدة:\n  ✅ إذا طاح رقم من القوي (15 رقم)، العب على عموده\n  ❌ إذا طاح رقم مو من القوي، لا تلعب\n\n  عمود 2 القوي (8):\n  2-11-14-20-23-26-32-35\n\n  عمود 3 القوي (7):\n  3-6-12-21-24-33-36\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -234,8 +217,7 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً."); return
     if is_green: send_green_alert(chat_id, number)
 
-    color = get_color(number)
-    target = get_target_for_color(color)
+    target = get_target_for_number(number)
 
     history.append(number)
     save_user(chat_id, history=history, loss_streak=0, pending_avoid=[])
@@ -244,19 +226,15 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
 
     if target is not None:
         nums_txt = " - ".join([str(n) for n in target["numbers"]])
-        if color == "RED":
-            msg += f"\n\n🔴🔴🔴🔴🔴🔴🔴🔴\n<b>🔴 أحمر طاح - العب 7 أرقام قوية من عمود 3!</b>\n🔴🔴🔴🔴🔴🔴🔴🔴\n{format_number_with_line(number)}\n"
-            msg += f"• <b>أحمر طاح: {number}</b>\n"
-            msg += f"• 👉 <b>العب على: {target['label']}</b>\n  {nums_txt}\n"
-            msg += f"• ❌ <b>لا تلعب الضعيف: 9 - 15 - 18 - 27 - 30</b>\n"
-        else:
-            msg += f"\n\n⚫⚫⚫⚫⚫⚫⚫⚫\n<b>⚫ أسود طاح - العب 8 أرقام قوية من عمود 2!</b>\n⚫⚫⚫⚫⚫⚫⚫⚫\n{format_number_with_line(number)}\n"
-            msg += f"• <b>أسود طاح: {number}</b>\n"
-            msg += f"• 👉 <b>العب على: {target['label']}</b>\n  {nums_txt}\n"
-            msg += f"• ❌ <b>لا تلعب الضعيف: 5 - 8 - 17 - 29</b>\n"
-        msg += f"\n⚡ <b>العب الحين على اللفة الجاية، لأن اللي بعد اللون للحين ما طاح</b>"
+        msg += f"\n\n✅✅✅✅✅✅✅✅\n<b>✅ {number} موجود في القوي - العب!</b>\n✅✅✅✅✅✅✅✅\n{format_number_with_line(number)}\n"
+        msg += f"• <b>الرقم اللي طاح: {number} - موجود في القائمة ✅</b>\n"
+        msg += f"• 👉 <b>العب على: {target['label']}</b>\n  {nums_txt}\n"
+        msg += f"\n⚡ <b>العب الحين على اللفة الجاية</b>"
     else:
-        msg += f"\n\n🟢 صفر طاح - ما فيه عمود، انتظر اللفة الجاية"
+        msg += f"\n\n❌❌❌❌❌❌❌❌\n<b>❌ {number} مو موجود في القوي - لا تلعب</b>\n❌❌❌❌❌❌❌❌\n{format_number_with_line(number)}\n"
+        msg += f"• <b>الرقم اللي طاح: {number} - مو من الأرقام القوية</b>\n"
+        msg += f"• 👉 <b>لا تلعب، انتظر اللفة الجاية</b>\n"
+        msg += f"• القوي فقط: 2-11-14-20-23-26-32-35 / 3-6-12-21-24-33-36\n"
 
     send(chat_id, msg)
 
