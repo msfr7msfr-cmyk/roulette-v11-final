@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V394 (250 Spins, Neighbor 5 numbers -> 3 DISTINCT numbers, same type, consecutive, EXACTLY 3)."""
+"""Roulette bot — V395 (250 Spins, Top 15 numbers -> 1 best Column OR Dozen)."""
 from __future__ import annotations
 
 import hmac
@@ -17,12 +17,13 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V394"
+BOT_VERSION = "V395"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
 PORT = int(os.getenv("PORT", "5000"))
 WINDOW = 250
+TOP_N = 15
 MENTION_USER = os.getenv("MENTION_USER", "").strip()
 
 app = Flask(__name__)
@@ -33,27 +34,9 @@ HTTP = requests.Session()
 RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
 BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33, 35}
 
-# ================= ترتيب الدولاب الأوروبي =================
-WHEEL = [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26]
-WHEEL_INDEX = {n: i for i, n in enumerate(WHEEL)}
-
-def get_neighbor_group(center: int):
-    # النيبر = 5 أرقام: الرقم + 2 يمين + 2 يسار على الدولاب
-    # مثال 6: 17 - 34 - [6] - 27 - 13
-    idx = WHEEL_INDEX[center]
-    group = []
-    for d in [-2, -1, 0, 1, 2]:
-        group.append(WHEEL[(idx + d) % 37])
-    return group
-def get_neighbor_group_txt(center: int) -> str:
-    g = get_neighbor_group(center)
-    return " - ".join([str(x) for x in g])
-def get_centers_for_number(n: int):
-    idx = WHEEL_INDEX[n]
-    centers = []
-    for d in [-2, -1, 0, 1, 2]:
-        centers.append(WHEEL[(idx - d) % 37])
-    return sorted(centers)
+COL1 = {1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34}
+COL2 = {2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35}
+COL3 = {3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36}
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -82,138 +65,113 @@ def get_dozen_example(d: int) -> str:
     if d == 2: return "13-24"
     if d == 3: return "25-36"
     return ""
-def get_size(n: int) -> str:
-    if n == 0: return "zero"
-    if 1 <= n <= 18: return "small"
-    return "big"
-def get_size_ar(s: str) -> str:
-    if s == "small": return "صغير 1-18"
-    if s == "big": return "كبير 19-36"
-    return "صفر"
+def get_column(n: int) -> int:
+    if n == 0: return 0
+    if n in COL1: return 1
+    if n in COL2: return 2
+    return 3
+def get_column_name(c: int) -> str:
+    if c == 1: return "الأول"
+    if c == 2: return "الثاني"
+    if c == 3: return "الثالث"
+    return ""
+def get_column_example(c: int) -> str:
+    if c == 1: return "1-4-7-10-13-16-19-22-25-28-31-34"
+    if c == 2: return "2-5-8-11-14-17-20-23-26-29-32-35"
+    if c == 3: return "3-6-9-12-15-18-21-24-27-30-33-36"
+    return ""
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
-def is_big(n: int) -> bool:
-    return 19 <= n <= 36
-def is_small(n: int) -> bool:
-    return 1 <= n <= 18
 
-# ================= الفكرة النهائية - النيبر =================
-# النيبر = 5 أرقام: الرقم + 2 يمين + 2 يسار على الدولاب
-# لازم 3 أرقام مختلفة من نفس النيبر، ورا بعض على مرات النيبر، كل واحد اللي بعده نفس النوع
-# الأرقام الطبيعية بينهم ما تكسر
-# فقط 3 بالضبط، لا أكثر ولا أقل. إذا صار 4، ما يعرضه
-# إذا جا بعد واحد من النيبر نوع مختلف، ينمسح ويرجع من صفر
-# إذا تكرر نفس الرقم من النيبر بالنص، ينمسح ويرجع من صفر، لأن لازم 3 أرقام مختلفة
-# مثال صح: 4 -> أحمر (1)، 19 -> أحمر (2)، 21 -> أحمر (3) = نيبر 4 -> أحمر
-# مثال غلط: 4 -> أحمر (1)، 4 -> أحمر (2)، 4 -> أحمر (3) = نفس الرقم تكرر، ما يعرضه
-# مثال غلط: 4 -> أحمر (1)، 19 -> أحمر (2)، 4 -> أحمر (3) = 4 تكرر، ما يعرضه
-# مثال غلط: 4 -> أحمر (1)، 19 -> أحمر (2)، 21 -> أسود ❌ انقطع، ينمسح
-# الحجم لحاله، واللون لحاله. 0 يكسر الاثنين
-def get_size_type(n: int):
-    if n == 0: return None
-    return "big" if is_big(n) else "small"
-def get_color_type(n: int):
-    if n in RED_NUMBERS: return "red"
-    if n in BLACK_NUMBERS: return "black"
-    return None
-def size_name(t: str) -> str:
-    if t == "big": return "كبير 19-36"
-    if t == "small": return "صغير 1-18"
-    return t
-def color_name(t: str) -> str:
-    if t == "red": return "🔴 أحمر"
-    if t == "black": return "⚫ أسود"
-    return t
-
-def get_streaks_for_neighbor(history: list[int], center: int):
+# ================= الفكرة الجديدة - V395 =================
+# 1. من آخر 250 لفة، نطلع أقوى 15 رقم (أكثر 15 رقم طاحوا)
+# 2. إذا طلع واحد من هالـ 15، اللي بعده وين يروح؟
+# 3. نختار بس واحد، الأقوى فيهم: يا مربع واحد، يا عمود واحد
+#    نحسب: أفضل عمود كم مرة؟ أفضل مربع كم مرة؟ ونختار الأعلى نسبة
+#    مثال: مربع 2 = 42 مرة، عمود 2 = 39 مرة -> نختار مربع 2 فقط
+# 4. التنبيه: إذا طاح واحد من الـ 15، ننبه: العب على المربع / العمود اللي بعده
+def get_top15(history: list[int]):
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
-    group = set(get_neighbor_group(center))
-    pairs = []  # (A, B) A من النيبر، B اللي بعده مباشرة
+    freq = {}
+    last_idx = {}
+    for i, n in enumerate(recent):
+        freq[n] = freq.get(n, 0) + 1
+        last_idx[n] = i
+    # ترتيب: الأكثر تكرار، وإذا تعادلوا الأجدد أولا
+    sorted_nums = sorted(freq.items(), key=lambda x: (-x[1], -last_idx[x[0]]))
+    top = [n for n, c in sorted_nums[:TOP_N]]
+    return top, freq, recent
+
+def get_best_target(history: list[int]):
+    top, freq, recent = get_top15(history)
+    if not top:
+        return None
+    top_set = set(top)
+    pairs = []  # (A من الـ 15، B اللي بعده مباشرة)
     for i in range(len(recent) - 1):
-        if recent[i] in group:
+        if recent[i] in top_set:
             pairs.append((recent[i], recent[i+1]))
-    # سلسلة الحجم - ورا بعض على مرات النيبر فقط، لازم 3 أرقام مختلفة
-    size_type = None
-    size_list = []
-    size_seen = set()
+    if not pairs:
+        return None
+    # نحسب اللي بعده: العمود والمربع - نستبعد الصفر
+    col_count = {1: 0, 2: 0, 3: 0}
+    doz_count = {1: 0, 2: 0, 3: 0}
+    valid = 0
     for a, b in pairs:
-        t = get_size_type(b)
-        if t is None:
-            size_type = None; size_list = []; size_seen = set(); continue
-        if t != size_type or a in size_seen:
-            # نوع مختلف يكسر، أو نفس الرقم تكرر يكسر
-            # نبدأ من جديد من هذا الزوج
-            size_type = t; size_list = [(a, b)]; size_seen = {a}
-        else:
-            size_list.append((a, b)); size_seen.add(a)
-    # سلسلة اللون - ورا بعض على مرات النيبر فقط، لازم 3 أرقام مختلفة
-    color_type = None
-    color_list = []
-    color_seen = set()
-    for a, b in pairs:
-        t = get_color_type(b)
-        if t is None:
-            color_type = None; color_list = []; color_seen = set(); continue
-        if t != color_type or a in color_seen:
-            color_type = t; color_list = [(a, b)]; color_seen = {a}
-        else:
-            color_list.append((a, b)); color_seen.add(a)
+        if b == 0:
+            continue
+        valid += 1
+        col_count[get_column(b)] += 1
+        doz_count[get_dozen(b)] += 1
+    if valid == 0:
+        return None
+    best_col = max(col_count.items(), key=lambda x: x[1])
+    best_doz = max(doz_count.items(), key=lambda x: x[1])
+    # نختار الأقوى: اللي نسبته أعلى
+    # إذا تعادلوا، نختار المربع لأنه أقوى عادة
+    if best_doz[1] >= best_col[1]:
+        kind = "dozen"
+        target = best_doz[0]
+        count = best_doz[1]
+    else:
+        kind = "column"
+        target = best_col[0]
+        count = best_col[1]
+    pct = round(count * 100 / valid, 1) if valid else 0
     return {
-        "size_type": size_type, "size_list": size_list, "size_count": len(size_list),
-        "color_type": color_type, "color_list": color_list, "color_count": len(color_list),
-        "pairs": pairs,
+        "top": top, "freq": freq, "pairs": pairs, "valid": valid,
+        "col_count": col_count, "doz_count": doz_count,
+        "best_col": best_col, "best_doz": best_doz,
+        "kind": kind, "target": target, "count": count, "pct": pct,
     }
 
-def get_pattern(history: list[int]):
-    out = {}
-    for center in range(37):
-        st = get_streaks_for_neighbor(history, center)
-        entry = {}
-        # فقط 3 بالضبط، و 3 أرقام مختلفة
-        if st["size_count"] == 3 and len(set([a for a, b in st["size_list"]])) == 3:
-            entry["size"] = (st["size_type"], st["size_list"])
-        if st["color_count"] == 3 and len(set([a for a, b in st["color_list"]])) == 3:
-            entry["color"] = (st["color_type"], st["color_list"])
-        if entry:
-            out[center] = entry
-    return out
+def format_target(data) -> str:
+    if data["kind"] == "dozen":
+        return f"المربع {get_dozen_name(data['target'])} ({get_dozen_example(data['target'])})"
+    return f"العمود {get_column_name(data['target'])} ({get_column_example(data['target'])})"
 
-def format_pattern(history: list[int]) -> str:
-    pattern = get_pattern(history)
+def format_analysis(history: list[int]) -> str:
+    data = get_best_target(history)
+    if not data:
+        return "❌ لا توجد بيانات كافية."
+    top_txt = " - ".join([f"{n} ({data['freq'][n]} مرة)" for n in data["top"]])
     lines = [
-        f"🎯 <b>الفكرة - النيبر (5 أرقام) -> كبير / صغير / أحمر / أسود، 3 أرقام مختلفة، ورا بعض، فقط 3 بالضبط خلال 250 لفة:</b>",
-        "النيبر = الرقم + 2 يمين + 2 يسار على الدولاب. مثال نيبر 6 = 17 - 34 - 6 - 27 - 13",
-        "القاعدة: 3 أرقام مختلفة من نفس النيبر، ورا بعض على مرات النيبر، كل واحد اللي بعده نفس النوع. فقط 3، لا أكثر ولا أقل. إذا تكرر نفس الرقم، ينمسح. إذا جا نوع مختلف، ينمسح.",
-        "الأرقام الطبيعية بينهم ما تكسر. الحجم لحاله، واللون لحاله. 0 يكسر الاثنين",
-        "⚠️ إذا النيبر كمل 3 مرات، لا تلعب الحين. انتظر لما أي رقم من النيبر يرجع ويطيح، بعدين العب على النوع بعده."
+        f"🎯 <b>الفكرة الجديدة - أقوى 15 رقم في 250 لفة -> مربع واحد أو عمود واحد فقط:</b>",
+        f"\n<b>أقوى 15 رقم:</b>\n{top_txt}",
+        f"\n<b>إذا طلع واحد منهم، اللي بعده وين راح؟ (من {len(data['pairs'])} مرة، بدون الصفر: {data['valid']} مرة):</b>",
+        f"• المربع: الأول {data['doz_count'][1]} مرة - الثاني {data['doz_count'][2]} مرة - الثالث {data['doz_count'][3]} مرة",
+        f"• العمود: الأول {data['col_count'][1]} مرة - الثاني {data['col_count'][2]} مرة - الثالث {data['col_count'][3]} مرة",
+        f"\n✅ <b>الأقوى هو بس واحد: {format_target(data)}</b>",
+        f"  طاح {data['count']} مرة من {data['valid']} ({data['pct']}%)",
+        f"\n👉 <b>إذا طاح واحد من أقوى 15 رقم، العب على: {format_target(data)} بعده</b>",
+        f"\n⚠️ العب على اللفة الجاية بس، لأن اللي بعد الرقم القوي للحين ما طاح.",
     ]
-    if not pattern:
-        lines.append("❌ فاضي - مافي نيبر وصل 3 أرقام مختلفة ورا بعض للحين")
-    else:
-        def max_count(item):
-            vals = []
-            for v in item[1].values():
-                vals.append(len(v[1]))
-            return max(vals) if vals else 0
-        sorted_c = sorted(pattern.items(), key=max_count, reverse=True)
-        for center, entry in sorted_c:
-            lines.append(f"\n{format_number_with_line(center)}\n• <b>نيبر {center}</b> ({get_neighbor_group_txt(center)}):")
-            if "size" in entry:
-                t, lst = entry["size"]
-                bs_txt = " , ".join([f"{a} -> {b}" for a, b in lst])
-                lines.append(f"  ✅ <b>نيبر {center} -> {size_name(t)}</b> ورا بعض <b>3 أرقام مختلفة بالضبط</b>: {bs_txt}")
-                lines.append(f"  👉 إذا طاح أي رقم من نيبر {center}، العب على: {size_name(t)} بعده")
-            if "color" in entry:
-                t, lst = entry["color"]
-                bs_txt = " , ".join([f"{a} -> {b}" for a, b in lst])
-                lines.append(f"  ✅ <b>نيبر {center} -> {color_name(t)}</b> ورا بعض <b>3 أرقام مختلفة بالضبط</b>: {bs_txt}")
-                lines.append(f"  👉 إذا طاح أي رقم من نيبر {center}، العب على: {color_name(t)} بعده")
     return "\n".join(lines)
 
 def analyze_all(history: list[int]) -> str:
     if not history:
         return "❌ لا توجد بيانات كافية."
-    return format_pattern(history)
+    return format_analysis(history)
 
 def parse_numbers(text: str) -> list[int]:
     normalized = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text).strip()
@@ -303,7 +261,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة:\n  النيبر = 5 أرقام: الرقم + 2 يمين + 2 يسار على الدولاب\n  مثال نيبر 6 = 17 - 34 - 6 - 27 - 13\n  3 أرقام مختلفة من نفس النيبر، ورا بعض على مرات النيبر، كل واحد اللي بعده نفس النوع\n  فقط 3 مرات بالضبط، لا أكثر ولا أقل\n  الحجم: كبير 19-36 / صغير 1-18\n  اللون: أحمر 🔴 / أسود ⚫\n  مثال: 4 -> أحمر (1)، 19 -> أحمر (2)، 21 -> أحمر (3) = نيبر 4 -> أحمر\n\n• التنبيه الصح:\n  لما أي رقم من النيبر يطيح، يجيك تنبيه: العب على النوع بعده\n  لأن اللي بعده للحين ما طاح\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>الحجم 📏:</b>\nصغير 1-18 - كبير 19-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة الجديدة:\n  1) من آخر 250 لفة، نطلع أقوى 15 رقم (أكثر 15 رقم طاحوا)\n  2) إذا طلع واحد منهم، اللي بعده وين يروح؟\n  3) نختار بس واحد، الأقوى: يا مربع واحد، يا عمود واحد\n  مثال: المربع الثاني 13-24\n\n• التنبيه الصح:\n  لما واحد من أقوى 15 رقم يطيح، يجيك تنبيه: العب على المربع / العمود بعده\n  لأن اللي بعده للحين ما طاح\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>المربع 📦:</b>\nالأول 1-12 - الثاني 13-24 - الثالث 25-36\n<b>العمود ↕️:</b>\nالأول - الثاني - الثالث\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -323,31 +281,22 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً."); return
     if is_green: send_green_alert(chat_id, number)
 
-    # ===== التنبيه الأساسي فقط: رقم من النيبر طاح الحين =====
-    # نحسب السلسلة من السجل القديم، قبل ما نضيف الرقم الجديد
-    # فقط 3 بالضبط، و 3 أرقام مختلفة
-    # مافي صفحة ننطر، ومافي معلومة "الفكرة كملت"
-    centers = get_centers_for_number(number)
-    playable = []
-    for center in centers:
-        st = get_streaks_for_neighbor(history, center)
-        if st["size_count"] == 3 and len(set([a for a, b in st["size_list"]])) == 3:
-            playable.append((center, "size", st["size_type"], st["size_list"]))
-        if st["color_count"] == 3 and len(set([a for a, b in st["color_list"]])) == 3:
-            playable.append((center, "color", st["color_type"], st["color_list"]))
+    # ===== التنبيه الأساسي: الرقم اللي طاح الحين من أقوى 15؟ =====
+    # نحسب أقوى 15 والهدف من السجل القديم، قبل ما نضيف الرقم الجديد
+    data = get_best_target(history)
+    is_top = data is not None and number in data["top"]
 
     history.append(number)
     save_user(chat_id, history=history, loss_streak=0, pending_avoid=[])
 
     msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number}\n📚 المجموع: {len(history)}"
 
-    if playable:
-        parts = []
-        for center, kind, t, lst in playable:
-            bs_txt = " , ".join([f"{a} -> {b}" for a, b in lst])
-            name = size_name(t) if kind == "size" else color_name(t)
-            parts.append(f"• <b>نيبر {center} ({get_neighbor_group_txt(center)}) -> {name}</b> صاير <b>3 أرقام مختلفة بالضبط</b> من قبل: {bs_txt}\n  👉 العب على: {name} بعده")
-        msg += f"\n\n🎯🎯🎯🎯🎯🎯🎯🎯\n<b>🎯 تنبيه! {number} طاح الحين - هو من نيبر - العب بعده!</b>\n🎯🎯🎯🎯🎯🎯🎯🎯\n{format_number_with_line(number)}\n" + "\n".join(parts) + f"\n\n⚡ <b>العب الحين على اللفة الجاية، لأن اللي بعد {number} للحين ما طاح</b>"
+    if is_top and data is not None:
+        msg += f"\n\n🎯🎯🎯🎯🎯🎯🎯🎯\n<b>🎯 تنبيه! {number} طاح الحين - هو من أقوى 15 رقم - العب بعده!</b>\n🎯🎯🎯🎯🎯🎯🎯🎯\n{format_number_with_line(number)}\n"
+        msg += f"• <b>{number} من أقوى 15 رقم</b> ({data['freq'].get(number, 0)} مرة في آخر 250)\n"
+        msg += f"• 👉 <b>العب على: {format_target(data)} بعده</b>\n"
+        msg += f"  (طاح {data['count']} مرة من {data['valid']} - {data['pct']}%)\n"
+        msg += f"\n⚡ <b>العب الحين على اللفة الجاية، لأن اللي بعد {number} للحين ما طاح</b>"
 
     send(chat_id, msg)
 
