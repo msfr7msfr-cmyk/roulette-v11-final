@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V400 (Each color alone + Dynamic)."""
+"""Roulette bot — V401 (Each color alone + Dynamic + Window 115)."""
 from __future__ import annotations
 
 import hmac
@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V400"
+BOT_VERSION = "V401"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -34,7 +34,7 @@ BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33,
 COL1 = [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34]
 COL2 = [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35]
 COL3 = [3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36]
-WINDOW = 100  # نحسب من آخر 100 لفة، عشان البوت ينتبه إذا تغير العمود
+WINDOW = 115  # V401 - زدنا من 100 إلى 115 عشان التوازن يكون أثبت
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -71,7 +71,7 @@ def get_column(n: int) -> int:
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
-# ===== V400 - كل لون بروحه + ذكي =====
+# ===== V401 - كل لون بروحه + ذكي + 115 =====
 def get_dynamic(history: list[int]):
     recent = history[-WINDOW:] if len(history) > WINDOW else history
     freq = {}
@@ -90,19 +90,14 @@ def get_dynamic(history: list[int]):
     red_fav_col = max(r_cnt, key=lambda k: r_cnt[k])
 
     # --- الأرقام على نفس العمود اللي يحبه ---
-    # أسود قوي = أقوى أرقام سوداء في عمود الأسود اللي يحبه فقط
     def col_numbers(col):
         if col == 1: return COL1
         if col == 2: return COL2
         return COL3
     black_candidates = [n for n in col_numbers(black_fav_col) if n in BLACK_NUMBERS]
     red_candidates = [n for n in col_numbers(red_fav_col) if n in RED_NUMBERS]
-    # رتب من الأقوى للأضعف، حسب آخر 100 لفة
-    black_strong = sorted(black_candidates, key=lambda x: (-freq.get(x, 0), x))
-    red_strong = sorted(red_candidates, key=lambda x: (-freq.get(x, 0), x))
-    # ناخذ 8 بس، عشان ما نلعب على الضعيف
-    black_strong = black_strong[:8]
-    red_strong = red_strong[:8]
+    black_strong = sorted(black_candidates, key=lambda x: (-freq.get(x, 0), x))[:8]
+    red_strong = sorted(red_candidates, key=lambda x: (-freq.get(x, 0), x))[:8]
 
     return {
         "recent": recent, "freq": freq,
@@ -117,7 +112,7 @@ def analyze_all(history: list[int]) -> str:
     freq = d["freq"]
     def fmt(nums): return " - ".join([f"{n}({freq.get(n,0)})" for n in nums])
     return "\n".join([
-        f"🎯 <b>الفكرة - V400 - كل لون بروحه + ذكي:</b>",
+        f"🎯 <b>الفكرة - V401 - كل لون بروحه + ذكي + 115:</b>",
         f"📊 نحسب من آخر {len(d['recent'])} لفة فقط",
         f"\n⚫ <b>الأسود بروحه:</b>",
         f"• عمود 1 = {d['black_cnt'][1]} مرة",
@@ -227,7 +222,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة - كل لون بروحه + ذكي:\n  ⚫ الأسود بروحه: يحسب عموده المفضل من آخر 100\n  🔴 الأحمر بروحه: يحسب عموده المفضل من آخر 100\n  الأرقام على نفس العمود اللي يحبه لونها\n  إذا تغير العمود، البوت يغير القائمة بنفسه\n\n  ✅ إذا طاح رقم من القوي، العب على قائمة لونه\n  ❌ إذا طاح رقم مو من القوي، لا تلعب\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة القوية الحالية\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة - كل لون بروحه + ذكي + 115:\n  ⚫ الأسود بروحه: يحسب عموده المفضل من آخر 115\n  🔴 الأحمر بروحه: يحسب عموده المفضل من آخر 115\n  الأرقام على نفس العمود اللي يحبه لونها\n  إذا تغير العمود، البوت يغير القائمة بنفسه\n\n  ✅ إذا طاح رقم من القوي، العب على قائمة لونه\n  ❌ إذا طاح رقم مو من القوي، لا تلعب\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة القوية الحالية\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
