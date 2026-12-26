@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V386 (250 Spins, A -> same type 4 times + Green Alert)."""
+"""Roulette bot — V387 (250 Spins, A -> same type 4 times, Alert when A itself comes)."""
 from __future__ import annotations
 
 import hmac
@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V386"
+BOT_VERSION = "V387"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -75,20 +75,17 @@ def is_big(n: int) -> bool:
 def is_small(n: int) -> bool:
     return 1 <= n <= 18
 
-# ================= الفكرة الجديدة فقط =================
+# ================= الفكرة =================
 # A يطيح، وبعده مباشرة B
-# B لازم يكون نفس النوع 4 مرات خلال 250 لفة
-# ✅ 29 -> 30 كبير (1)
-# ✅ 29 -> 25 كبير (2)
-# ✅ 29 -> 36 كبير (3)
-# ✅ 29 -> 22 كبير (4) = 29 -> كبير 4 مرات = يعرضه
-# ✅ 29 -> 5 صغير، 29 -> 12 صغير، 29 -> 3 صغير، 29 -> 7 صغير = 29 -> صغير 4 مرات
-# ✅ 29 -> 1 أحمر، 29 -> 7 أحمر، 29 -> 19 أحمر، 29 -> 30 أحمر = 29 -> أحمر 4 مرات
-# ✅ 29 -> 2 أسود، 29 -> 10 أسود، 29 -> 20 أسود، 29 -> 28 أسود = 29 -> أسود 4 مرات
-# ❌ 29 -> كبير مرتين + 29 -> صغير مرتين = مو نفس الشي 4 مرات
-# ❌ 29 -> كبير 3 مرات بس = نبي 4
-# بين كل مرة والثانية، الرقم يمشي طبيعي، عادي
-# الأنواع الأربعة: كبير / صغير / أحمر / أسود
+# B يكون نفس النوع 4 مرات خلال 250 لفة
+# ✅ 23 -> 35 كبير (1)
+# ✅ 23 -> 20 كبير (2)
+# ✅ 23 -> 35 كبير (3)
+# ✅ 23 -> 32 كبير (4) = 23 -> كبير 4 مرات = الفكرة كملت
+# ❌ الغلط القديم: بعد ما طاح 32، كنا نقول العب بعد 23 - و 23 راح خلاص
+# ✅ الصح الحين: لما 23 نفسه يرجع ويطيح، نقول العب كبير بعده
+# لأن 23 طاح الحين، واللي بعده للحين ما طاح، فتقدر تلعب عليه
+# الأنواع: كبير / صغير / أحمر / أسود
 CATEGORIES = ["big", "small", "red", "black"]
 def category_name(cat: str) -> str:
     if cat == "big": return "كبير 19-36"
@@ -104,10 +101,7 @@ def matches_category(n: int, cat: str) -> bool:
     return False
 
 def get_pattern(history: list[int]):
-    # يرجع: {A: {cat: [B1, B2, B3, B4...]}}
-    # بس اللي وصل 4 أو أكثر
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
-    # نجمع الكل أول
     all_data = {}
     for i in range(len(recent) - 1):
         a = recent[i]
@@ -117,7 +111,6 @@ def get_pattern(history: list[int]):
         for cat in CATEGORIES:
             if matches_category(b, cat):
                 all_data[a][cat].append(b)
-    # نفلتر بس اللي وصل 4
     out = {}
     for a, cats in all_data.items():
         filtered = {}
@@ -129,7 +122,6 @@ def get_pattern(history: list[int]):
     return out
 
 def get_counts_for_a(history: list[int], a_target: int):
-    # عدد المرات اللي A صار بعدها كل نوع
     recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
     counts = {c: [] for c in CATEGORIES}
     for i in range(len(recent) - 1):
@@ -146,12 +138,12 @@ def format_pattern(history: list[int]) -> str:
     pattern = get_pattern(history)
     lines = [
         f"🎯 <b>الفكرة - رقم يرجع ومعاه نفس الشي 4 مرات خلال 250 لفة:</b>",
-        "القاعدة: A -> B مباشرة، و B يكون نفس النوع 4 مرات: كلهم كبار، أو كلهم صغار، أو كلهم أحمر، أو كلهم أسود"
+        "القاعدة: A -> B مباشرة، و B يكون نفس النوع 4 مرات: كلهم كبار، أو كلهم صغار، أو كلهم أحمر، أو كلهم أسود",
+        "⚠️ ملاحظة: إذا A كمل 4 مرات، لا تلعب الحين. انتظر لما A نفسه يرجع ويطيح، بعدين العب على النوع بعده."
     ]
     if not pattern:
         lines.append("❌ فاضي - مافي رقم وصل 4 مرات نفس الشي للحين")
     else:
-        # نرتب من الأكثر تكراراً
         def max_count(item):
             return max(len(v) for v in item[1].values())
         sorted_a = sorted(pattern.items(), key=max_count, reverse=True)
@@ -160,7 +152,7 @@ def format_pattern(history: list[int]) -> str:
             for cat, bs in cats.items():
                 bs_txt = " , ".join([f"{a} -> {b}" for b in bs])
                 lines.append(f"  ✅ <b>{a} -> {category_name(cat)}</b> تكرر <b>{len(bs)} مرات</b>: {bs_txt}")
-                lines.append(f"  👉 العب على: {category_name(cat)} بعد {a}")
+                lines.append(f"  👉 إذا رجع {a} وطاح، العب على: {category_name(cat)} بعده")
     return "\n".join(lines)
 
 def analyze_all(history: list[int]) -> str:
@@ -256,7 +248,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة الجديدة فقط:\n  رقم A يطيح، وبعده مباشرة B\n  B يكون نفس النوع 4 مرات خلال 250 لفة\n  الأنواع: كبير 19-36 / صغير 1-18 / أحمر 🔴 / أسود ⚫\n  مثال: 29 -> كبير 4 مرات\n  مثال: 29 -> أحمر 4 مرات\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>الحجم 📏:</b>\nصغير 1-18 - كبير 19-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة:\n  رقم A يطيح، وبعده مباشرة B\n  B يكون نفس النوع 4 مرات خلال 250 لفة\n  الأنواع: كبير 19-36 / صغير 1-18 / أحمر 🔴 / أسود ⚫\n  مثال: 23 -> كبير 4 مرات\n\n• التنبيه الصح:\n  لما A نفسه يطيح، يجيك تنبيه: العب على النوع بعده\n  لأن اللي بعده للحين ما طاح\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>الحجم 📏:</b>\nصغير 1-18 - كبير 19-36\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -275,26 +267,47 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     if len(history) < 10:
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً."); return
     if is_green: send_green_alert(chat_id, number)
-    # ===== هل آخر رقمين كملوا 4 مرات؟ =====
+
+    # ===== 1. التنبيه الأساسي: الرقم نفسه طاح الحين =====
+    # نحسب من السجل القديم، قبل ما نضيف الرقم الجديد
+    # لأن الرقم الجديد هو A، واللي بعده للحين ما طاح
+    counts_before = get_counts_for_a(history, number)
+    playable = []
+    for cat in CATEGORIES:
+        if len(counts_before[cat]) >= 4:
+            playable.append(cat)
+
+    # ===== 2. هل الزوج اللي قبله كمل 4 مرات؟ معلومة فقط، مو للعب الحين =====
     prev_num = history[-1] if history else None
     history.append(number)
     save_user(chat_id, history=history, loss_streak=0, pending_avoid=[])
-    alert = ""
+    completed_info = ""
     if prev_num is not None:
-        counts = get_counts_for_a(history, prev_num)
-        completed = []
+        counts_after = get_counts_for_a(history, prev_num)
+        just_completed = []
         for cat in CATEGORIES:
-            if len(counts[cat]) >= 4 and matches_category(number, cat):
-                completed.append(cat)
-        if completed:
+            if len(counts_after[cat]) == 4 and matches_category(number, cat):
+                just_completed.append(cat)
+        if just_completed:
             parts = []
-            for cat in completed:
-                bs = counts[cat]
+            for cat in just_completed:
+                bs = counts_after[cat]
                 bs_txt = " , ".join([f"{prev_num} -> {b}" for b in bs])
-                parts.append(f"• <b>{prev_num} -> {category_name(cat)}</b> تكرر <b>{len(bs)} مرات</b>: {bs_txt}\n  👉 العب على: {category_name(cat)} بعد {prev_num}")
-            alert = f"\n\n🎯 <b>تنبيه! الفكرة كملت 4 مرات!</b>\n{format_number_with_line(prev_num)} ➡️ {format_number_with_line(number)}\n" + "\n".join(parts)
+                parts.append(f"• <b>{prev_num} -> {category_name(cat)}</b> كمل <b>4 مرات</b>: {bs_txt}\n  ⏳ لا تلعب الحين، لأن {number} طاح خلاص. انتظر لما {prev_num} يرجع ويطيح، بعدين العب على {category_name(cat)} بعده")
+            completed_info = f"\n\nℹ️ <b>الفكرة كملت 4 مرات (معلومة فقط):</b>\n" + "\n".join(parts)
+
     msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number}\n📚 المجموع: {len(history)}"
-    msg += alert
+
+    # التنبيه اللي تقدر تلعب عليه فعلاً
+    if playable:
+        parts = []
+        for cat in playable:
+            bs = counts_before[cat]
+            bs_txt = " , ".join([f"{number} -> {b}" for b in bs])
+            parts.append(f"• <b>{number} -> {category_name(cat)}</b> صاير <b>{len(bs)} مرات</b> من قبل: {bs_txt}\n  👉 العب على: {category_name(cat)} بعده")
+        msg += f"\n\n🎯🎯🎯🎯🎯🎯🎯🎯\n<b>🎯 تنبيه! {number} طاح الحين - العب بعده!</b>\n🎯🎯🎯🎯🎯🎯🎯🎯\n{format_number_with_line(number)}\n" + "\n".join(parts) + "\n\n⚡ <b>العب الحين على اللفة الجاية، لأن اللي بعد {number} للحين ما طاح</b>"
+
+    msg += completed_info
     send(chat_id, msg)
 
 def send_reports(chat_id: str, history: list[int], is_new: bool, last_num: int = None):
