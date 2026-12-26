@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V395 (250 Spins, Top 15 numbers -> 1 best Column OR Dozen)."""
+"""Roulette bot — V396 (Red -> Column 3 (12 numbers), Black -> Column 2 (12 numbers))."""
 from __future__ import annotations
 
 import hmac
@@ -17,13 +17,11 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V395"
+BOT_VERSION = "V396"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
 PORT = int(os.getenv("PORT", "5000"))
-WINDOW = 250
-TOP_N = 15
 MENTION_USER = os.getenv("MENTION_USER", "").strip()
 
 app = Flask(__name__)
@@ -34,9 +32,13 @@ HTTP = requests.Session()
 RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
 BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33, 35}
 
-COL1 = {1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34}
-COL2 = {2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35}
-COL3 = {3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36}
+# ===== الفكرة الجديدة - V396 =====
+# 🔴 أحمر -> يحب عمود 3 أول شي (32 مرة من 89)
+# ⚫ أسود -> يحب عمود 2 أول شي (52 مرة من 102)
+# كل عمود = 12 رقم فقط
+COL2 = [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35]  # الأسود يحبه
+COL3 = [3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36]  # الأحمر يحبه
+COL1 = [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34]
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -70,108 +72,44 @@ def get_column(n: int) -> int:
     if n in COL1: return 1
     if n in COL2: return 2
     return 3
-def get_column_name(c: int) -> str:
-    if c == 1: return "الأول"
-    if c == 2: return "الثاني"
-    if c == 3: return "الثالث"
-    return ""
-def get_column_example(c: int) -> str:
-    if c == 1: return "1-4-7-10-13-16-19-22-25-28-31-34"
-    if c == 2: return "2-5-8-11-14-17-20-23-26-29-32-35"
-    if c == 3: return "3-6-9-12-15-18-21-24-27-30-33-36"
-    return ""
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
-# ================= الفكرة الجديدة - V395 =================
-# 1. من آخر 250 لفة، نطلع أقوى 15 رقم (أكثر 15 رقم طاحوا)
-# 2. إذا طلع واحد من هالـ 15، اللي بعده وين يروح؟
-# 3. نختار بس واحد، الأقوى فيهم: يا مربع واحد، يا عمود واحد
-#    نحسب: أفضل عمود كم مرة؟ أفضل مربع كم مرة؟ ونختار الأعلى نسبة
-#    مثال: مربع 2 = 42 مرة، عمود 2 = 39 مرة -> نختار مربع 2 فقط
-# 4. التنبيه: إذا طاح واحد من الـ 15، ننبه: العب على المربع / العمود اللي بعده
-def get_top15(history: list[int]):
-    recent = history[-WINDOW:] if len(history) >= WINDOW else history[:]
-    freq = {}
-    last_idx = {}
-    for i, n in enumerate(recent):
-        freq[n] = freq.get(n, 0) + 1
-        last_idx[n] = i
-    # ترتيب: الأكثر تكرار، وإذا تعادلوا الأجدد أولا
-    sorted_nums = sorted(freq.items(), key=lambda x: (-x[1], -last_idx[x[0]]))
-    top = [n for n, c in sorted_nums[:TOP_N]]
-    return top, freq, recent
-
-def get_best_target(history: list[int]):
-    top, freq, recent = get_top15(history)
-    if not top:
-        return None
-    top_set = set(top)
-    pairs = []  # (A من الـ 15، B اللي بعده مباشرة)
-    for i in range(len(recent) - 1):
-        if recent[i] in top_set:
-            pairs.append((recent[i], recent[i+1]))
-    if not pairs:
-        return None
-    # نحسب اللي بعده: العمود والمربع - نستبعد الصفر
-    col_count = {1: 0, 2: 0, 3: 0}
-    doz_count = {1: 0, 2: 0, 3: 0}
-    valid = 0
-    for a, b in pairs:
-        if b == 0:
-            continue
-        valid += 1
-        col_count[get_column(b)] += 1
-        doz_count[get_dozen(b)] += 1
-    if valid == 0:
-        return None
-    best_col = max(col_count.items(), key=lambda x: x[1])
-    best_doz = max(doz_count.items(), key=lambda x: x[1])
-    # نختار الأقوى: اللي نسبته أعلى
-    # إذا تعادلوا، نختار المربع لأنه أقوى عادة
-    if best_doz[1] >= best_col[1]:
-        kind = "dozen"
-        target = best_doz[0]
-        count = best_doz[1]
-    else:
-        kind = "column"
-        target = best_col[0]
-        count = best_col[1]
-    pct = round(count * 100 / valid, 1) if valid else 0
-    return {
-        "top": top, "freq": freq, "pairs": pairs, "valid": valid,
-        "col_count": col_count, "doz_count": doz_count,
-        "best_col": best_col, "best_doz": best_doz,
-        "kind": kind, "target": target, "count": count, "pct": pct,
-    }
-
-def format_target(data) -> str:
-    if data["kind"] == "dozen":
-        return f"المربع {get_dozen_name(data['target'])} ({get_dozen_example(data['target'])})"
-    return f"العمود {get_column_name(data['target'])} ({get_column_example(data['target'])})"
-
-def format_analysis(history: list[int]) -> str:
-    data = get_best_target(history)
-    if not data:
-        return "❌ لا توجد بيانات كافية."
-    top_txt = " - ".join([f"{n} ({data['freq'][n]} مرة)" for n in data["top"]])
-    lines = [
-        f"🎯 <b>الفكرة الجديدة - أقوى 15 رقم في 250 لفة -> مربع واحد أو عمود واحد فقط:</b>",
-        f"\n<b>أقوى 15 رقم:</b>\n{top_txt}",
-        f"\n<b>إذا طلع واحد منهم، اللي بعده وين راح؟ (من {len(data['pairs'])} مرة، بدون الصفر: {data['valid']} مرة):</b>",
-        f"• المربع: الأول {data['doz_count'][1]} مرة - الثاني {data['doz_count'][2]} مرة - الثالث {data['doz_count'][3]} مرة",
-        f"• العمود: الأول {data['col_count'][1]} مرة - الثاني {data['col_count'][2]} مرة - الثالث {data['col_count'][3]} مرة",
-        f"\n✅ <b>الأقوى هو بس واحد: {format_target(data)}</b>",
-        f"  طاح {data['count']} مرة من {data['valid']} ({data['pct']}%)",
-        f"\n👉 <b>إذا طاح واحد من أقوى 15 رقم، العب على: {format_target(data)} بعده</b>",
-        f"\n⚠️ العب على اللفة الجاية بس، لأن اللي بعد الرقم القوي للحين ما طاح.",
-    ]
-    return "\n".join(lines)
+def get_target_for_color(color: str):
+    # 🔴 أحمر -> عمود 3 (12 رقم)
+    # ⚫ أسود -> عمود 2 (12 رقم)
+    if color == "RED":
+        return {"kind": "RED", "col": 3, "numbers": COL3, "label": "عمود 3"}
+    if color == "BLACK":
+        return {"kind": "BLACK", "col": 2, "numbers": COL2, "label": "عمود 2"}
+    return None
 
 def analyze_all(history: list[int]) -> str:
     if not history:
         return "❌ لا توجد بيانات كافية."
-    return format_analysis(history)
+    red = [n for n in history if get_color(n) == "RED"]
+    black = [n for n in history if get_color(n) == "BLACK"]
+    # الأحمر وين مكانه؟
+    red_col = {1: 0, 2: 0, 3: 0}
+    black_col = {1: 0, 2: 0, 3: 0}
+    for n in red: red_col[get_column(n)] += 1
+    for n in black: black_col[get_column(n)] += 1
+    return "\n".join([
+        f"🎯 <b>الفكرة - V396 - كل لون له عمود 12 رقم:</b>",
+        f"\n🔴 <b>الأحمر - طاح {len(red)} مرة:</b>",
+        f"• عمود 3 = {red_col[3]} مرة 🔥 ← الأول",
+        f"• عمود 1 = {red_col[1]} مرة",
+        f"• عمود 2 = {red_col[2]} مرة",
+        f"👉 <b>إذا طاح أحمر، العب: عمود 3 (12 رقم)</b>",
+        f"  3 - 6 - 9 - 12 - 15 - 18 - 21 - 24 - 27 - 30 - 33 - 36",
+        f"\n⚫ <b>الأسود - طاح {len(black)} مرة:</b>",
+        f"• عمود 2 = {black_col[2]} مرة 🔥🔥 ← الأول",
+        f"• عمود 3 = {black_col[3]} مرة",
+        f"• عمود 1 = {black_col[1]} مرة",
+        f"👉 <b>إذا طاح أسود، العب: عمود 2 (12 رقم)</b>",
+        f"  2 - 5 - 8 - 11 - 14 - 17 - 20 - 23 - 26 - 29 - 32 - 35",
+        f"\n⚠️ العب على اللفة الجاية بس، لأن اللي بعد اللون للحين ما طاح.",
+    ])
 
 def parse_numbers(text: str) -> list[int]:
     normalized = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text).strip()
@@ -261,7 +199,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة الجديدة:\n  1) من آخر 250 لفة، نطلع أقوى 15 رقم (أكثر 15 رقم طاحوا)\n  2) إذا طلع واحد منهم، اللي بعده وين يروح؟\n  3) نختار بس واحد، الأقوى: يا مربع واحد، يا عمود واحد\n  مثال: المربع الثاني 13-24\n\n• التنبيه الصح:\n  لما واحد من أقوى 15 رقم يطيح، يجيك تنبيه: العب على المربع / العمود بعده\n  لأن اللي بعده للحين ما طاح\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n<b>المربع 📦:</b>\nالأول 1-12 - الثاني 13-24 - الثالث 25-36\n<b>العمود ↕️:</b>\nالأول - الثاني - الثالث\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة الجديدة:\n  🔴 إذا طاح أحمر -> العب عمود 3 (12 رقم)\n  3-6-9-12-15-18-21-24-27-30-33-36\n\n  ⚫ إذا طاح أسود -> العب عمود 2 (12 رقم)\n  2-5-8-11-14-17-20-23-26-29-32-35\n\n• التنبيه الصح:\n  لما يطيح اللون، يجيك تنبيه: العب على عموده بعده\n  لأن اللي بعده للحين ما طاح\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -281,22 +219,27 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً."); return
     if is_green: send_green_alert(chat_id, number)
 
-    # ===== التنبيه الأساسي: الرقم اللي طاح الحين من أقوى 15؟ =====
-    # نحسب أقوى 15 والهدف من السجل القديم، قبل ما نضيف الرقم الجديد
-    data = get_best_target(history)
-    is_top = data is not None and number in data["top"]
+    color = get_color(number)
+    target = get_target_for_color(color)
 
     history.append(number)
     save_user(chat_id, history=history, loss_streak=0, pending_avoid=[])
 
     msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number}\n📚 المجموع: {len(history)}"
 
-    if is_top and data is not None:
-        msg += f"\n\n🎯🎯🎯🎯🎯🎯🎯🎯\n<b>🎯 تنبيه! {number} طاح الحين - هو من أقوى 15 رقم - العب بعده!</b>\n🎯🎯🎯🎯🎯🎯🎯🎯\n{format_number_with_line(number)}\n"
-        msg += f"• <b>{number} من أقوى 15 رقم</b> ({data['freq'].get(number, 0)} مرة في آخر 250)\n"
-        msg += f"• 👉 <b>العب على: {format_target(data)} بعده</b>\n"
-        msg += f"  (طاح {data['count']} مرة من {data['valid']} - {data['pct']}%)\n"
-        msg += f"\n⚡ <b>العب الحين على اللفة الجاية، لأن اللي بعد {number} للحين ما طاح</b>"
+    if target is not None:
+        nums_txt = " - ".join([str(n) for n in target["numbers"]])
+        if color == "RED":
+            msg += f"\n\n🔴🔴🔴🔴🔴🔴🔴🔴\n<b>🔴 أحمر طاح - العب عمود 3 بعده!</b>\n🔴🔴🔴🔴🔴🔴🔴🔴\n{format_number_with_line(number)}\n"
+            msg += f"• <b>أحمر طاح: {number}</b>\n"
+            msg += f"• 👉 <b>العب على: عمود 3 (12 رقم)</b>\n  {nums_txt}\n"
+        else:
+            msg += f"\n\n⚫⚫⚫⚫⚫⚫⚫⚫\n<b>⚫ أسود طاح - العب عمود 2 بعده!</b>\n⚫⚫⚫⚫⚫⚫⚫⚫\n{format_number_with_line(number)}\n"
+            msg += f"• <b>أسود طاح: {number}</b>\n"
+            msg += f"• 👉 <b>العب على: عمود 2 (12 رقم)</b>\n  {nums_txt}\n"
+        msg += f"\n⚡ <b>العب الحين على اللفة الجاية، لأن اللي بعد اللون للحين ما طاح</b>"
+    else:
+        msg += f"\n\n🟢 صفر طاح - ما فيه عمود، انتظر اللفة الجاية"
 
     send(chat_id, msg)
 
