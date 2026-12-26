@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V398 (Only if number is in Strong list, say Play)."""
+"""Roulette bot — V399 Dynamic (Strong numbers change with history)."""
 from __future__ import annotations
 
 import hmac
@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V398"
+BOT_VERSION = "V399-DYNAMIC"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -31,18 +31,10 @@ HTTP = requests.Session()
 
 RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
 BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33, 35}
-
-# ===== الفكرة - V398 - اللي مو موجود لا يقول العب =====
-# عمود 2 القوي - 8 أرقام
-COL2_STRONG = [2, 11, 14, 20, 23, 26, 32, 35]
-# عمود 3 القوي - 7 أرقام
-COL3_STRONG = [3, 6, 12, 21, 24, 33, 36]
-# كل الأرقام القوية مع بعض - 15 رقم
-ALL_STRONG = COL2_STRONG + COL3_STRONG
-
 COL1 = [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34]
 COL2 = [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35]
 COL3 = [3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36]
+WINDOW = 100  # نحسب القوة من آخر 100 لفة فقط، عشان البوت ينتبه للتغير
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -79,34 +71,50 @@ def get_column(n: int) -> int:
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
-def get_target_for_number(n: int):
-    # القاعدة الجديدة: اللي مو موجود لا يقول العب
-    # إذا الرقم نفسه في القائمة القوية، نلعب على عموده القوي
-    # إذا مو موجود، نرجع None = لا تلعب
-    if n in COL2_STRONG:
-        return {"col": 2, "numbers": COL2_STRONG, "label": "عمود 2 - القوي فقط (8 أرقام)"}
-    if n in COL3_STRONG:
-        return {"col": 3, "numbers": COL3_STRONG, "label": "عمود 3 - القوي فقط (7 أرقام)"}
-    return None
+# ===== V399 - ذكي - يحسب القوي من جديد كل مرة =====
+def get_dynamic_strong(history: list[int]):
+    # ناخذ آخر 100 لفة فقط، عشان ننتبه إذا رقم صار ضعيف
+    recent = history[-WINDOW:] if len(history) > WINDOW else history
+    freq = {}
+    for n in recent: freq[n] = freq.get(n, 0) + 1
+    # أقوى 8 أسود - مرتبة من الأقوى للأضعف
+    black_sorted = sorted(BLACK_NUMBERS, key=lambda x: (-freq.get(x, 0), x))
+    red_sorted = sorted(RED_NUMBERS, key=lambda x: (-freq.get(x, 0), x))
+    black_strong = black_sorted[:8]
+    red_strong = red_sorted[:8]
+    # أي عمود تحبه الأرقام القوية؟
+    def fav_col(nums):
+        c = {1: 0, 2: 0, 3: 0}
+        for n in nums: c[get_column(n)] += 1
+        # نرجع العمود اللي فيه أكثر أرقام قوية
+        return max(c, key=lambda k: c[k]), c
+    b_col, b_dist = fav_col(black_strong)
+    r_col, r_dist = fav_col(red_strong)
+    return {
+        "recent": recent, "freq": freq,
+        "black_strong": black_strong, "red_strong": red_strong,
+        "black_fav_col": b_col, "black_dist": b_dist,
+        "red_fav_col": r_col, "red_dist": r_dist,
+    }
 
 def analyze_all(history: list[int]) -> str:
-    if not history:
-        return "❌ لا توجد بيانات كافية."
-    freq = {}
-    for n in history: freq[n] = freq.get(n, 0) + 1
-    col2_strong_total = sum(freq.get(n, 0) for n in COL2_STRONG)
-    col3_strong_total = sum(freq.get(n, 0) for n in COL3_STRONG)
+    if not history: return "❌ لا توجد بيانات كافية."
+    d = get_dynamic_strong(history)
+    freq = d["freq"]
+    def fmt(nums): return " - ".join([f"{n}({freq.get(n,0)})" for n in nums])
     return "\n".join([
-        f"🎯 <b>الفكرة - V398 - اللي مو موجود لا يقول العب:</b>",
-        f"\n<b>الأرقام القوية فقط - 15 رقم:</b>",
-        f"\n⚫ <b>عمود 2 القوي (8 أرقام) - مجموعها {col2_strong_total} مرة:</b>",
-        f"  2 - 11 - 14 - 20 - 23 - 26 - 32 - 35",
-        f"\n🔴 <b>عمود 3 القوي (7 أرقام) - مجموعها {col3_strong_total} مرة:</b>",
-        f"  3 - 6 - 12 - 21 - 24 - 33 - 36",
+        f"🎯 <b>الفكرة - V399 ذكي - القائمة تتغير بنفسها:</b>",
+        f"📊 نحسب من آخر {len(d['recent'])} لفة فقط، عشان ننتبه إذا رقم صار ضعيف",
+        f"\n⚫ <b>أقوى 8 أسود الحين:</b>",
+        f"  {fmt(d['black_strong'])}",
+        f"  👉 هالأرقام تحب عمود {d['black_fav_col']} أكثر: {d['black_dist']}",
+        f"\n🔴 <b>أقوى 8 أحمر الحين:</b>",
+        f"  {fmt(d['red_strong'])}",
+        f"  👉 هالأرقام تحب عمود {d['red_fav_col']} أكثر: {d['red_dist']}",
         f"\n<b>القاعدة:</b>",
-        f"✅ إذا طاح رقم من هالـ 15، البوت يقول: العب على عموده القوي",
-        f"❌ إذا طاح رقم مو من هالـ 15 (مثل 22)، البوت يقول: لا تلعب، انتظر",
-        f"\n⚠️ العب على اللفة الجاية بس.",
+        f"✅ إذا طاح رقم من القوي، العب على قائمة لونه القوية",
+        f"❌ إذا طاح رقم مو من القوي، لا تلعب",
+        f"🔄 إذا رقم صار ضعيف، البوت يشيله بنفسه ويحط بداله قوي جديد",
     ])
 
 def parse_numbers(text: str) -> list[int]:
@@ -197,7 +205,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• القاعدة الجديدة:\n  ✅ إذا طاح رقم من القوي (15 رقم)، العب على عموده\n  ❌ إذا طاح رقم مو من القوي، لا تلعب\n\n  عمود 2 القوي (8):\n  2-11-14-20-23-26-32-35\n\n  عمود 3 القوي (7):\n  3-6-12-21-24-33-36\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة الكاملة\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة ذكية - Dynamic:\n  البوت يحسب أقوى 8 أسود + أقوى 8 أحمر\n  من آخر 100 لفة فقط\n  إذا رقم صار ضعيف، يشيله بنفسه\n  ويحط بداله رقم قوي جديد\n\n  ✅ إذا طاح رقم من القوي، العب على قائمة لونه\n  ❌ إذا طاح رقم مو من القوي، لا تلعب\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة القوية الحالية\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -212,29 +220,62 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     if not claim_update(update_id):
         send(chat_id, f"⚠️ {BOT_VERSION}: هذه الدورة سُجّلت مسبقاً."); return
     user = get_user(chat_id)
-    history = json.loads(user["history"])
-    if len(history) < 10:
+    history_before = json.loads(user["history"])
+    if len(history_before) < 10:
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً."); return
     if is_green: send_green_alert(chat_id, number)
 
-    target = get_target_for_number(number)
-
-    history.append(number)
+    # نحسب القوي قبل اللفة، عشان نعرف هل الرقم كان قوي قبل ما يطيح
+    before = get_dynamic_strong(history_before)
+    history = history_before + [number]
     save_user(chat_id, history=history, loss_streak=0, pending_avoid=[])
+    after = get_dynamic_strong(history)
+
+    color = get_color(number)
+    # القاعدة: اللي مو موجود لا يقول العب
+    # نفحص هل الرقم كان في قائمة لونه القوية قبل اللفة
+    is_strong = False
+    strong_list = []
+    fav_col = 0
+    if color == "BLACK" and number in before["black_strong"]:
+        is_strong = True; strong_list = before["black_strong"]; fav_col = before["black_fav_col"]
+    elif color == "RED" and number in before["red_strong"]:
+        is_strong = True; strong_list = before["red_strong"]; fav_col = before["red_fav_col"]
+
+    # هل القائمة تغيرت بعد اللفة؟ البوت منتبه
+    changed = (before["black_strong"] != after["black_strong"]) or (before["red_strong"] != after["red_strong"])
+    # شنو اللي طلع وشنو اللي دخل
+    out_black = [n for n in before["black_strong"] if n not in after["black_strong"]]
+    in_black = [n for n in after["black_strong"] if n not in before["black_strong"]]
+    out_red = [n for n in before["red_strong"] if n not in after["red_strong"]]
+    in_red = [n for n in after["red_strong"] if n not in before["red_strong"]]
 
     msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number}\n📚 المجموع: {len(history)}"
 
-    if target is not None:
-        nums_txt = " - ".join([str(n) for n in target["numbers"]])
-        msg += f"\n\n✅✅✅✅✅✅✅✅\n<b>✅ {number} موجود في القوي - العب!</b>\n✅✅✅✅✅✅✅✅\n{format_number_with_line(number)}\n"
-        msg += f"• <b>الرقم اللي طاح: {number} - موجود في القائمة ✅</b>\n"
-        msg += f"• 👉 <b>العب على: {target['label']}</b>\n  {nums_txt}\n"
+    if is_strong:
+        nums_txt = " - ".join([str(n) for n in strong_list])
+        msg += f"\n\n✅✅✅✅✅✅✅✅\n<b>✅ {number} موجود في أقوى أرقام {get_color_ar(color)} - العب!</b>\n✅✅✅✅✅✅✅✅\n{format_number_with_line(number)}\n"
+        msg += f"• <b>الرقم اللي طاح: {number} - موجود في القوي ✅</b>\n"
+        msg += f"• 👉 <b>العب على أقوى أرقام {get_color_ar(color)}:</b>\n  {nums_txt}\n"
+        msg += f"• 📍 هالأرقام القوية تحب عمود {fav_col} أكثر\n"
         msg += f"\n⚡ <b>العب الحين على اللفة الجاية</b>"
     else:
         msg += f"\n\n❌❌❌❌❌❌❌❌\n<b>❌ {number} مو موجود في القوي - لا تلعب</b>\n❌❌❌❌❌❌❌❌\n{format_number_with_line(number)}\n"
-        msg += f"• <b>الرقم اللي طاح: {number} - مو من الأرقام القوية</b>\n"
+        msg += f"• <b>الرقم اللي طاح: {number} - مو من الأرقام القوية، صار ضعيف</b>\n"
         msg += f"• 👉 <b>لا تلعب، انتظر اللفة الجاية</b>\n"
-        msg += f"• القوي فقط: 2-11-14-20-23-26-32-35 / 3-6-12-21-24-33-36\n"
+        if color == "BLACK":
+            msg += f"• أقوى الأسود الحين: {' - '.join([str(n) for n in after['black_strong']])}\n"
+        elif color == "RED":
+            msg += f"• أقوى الأحمر الحين: {' - '.join([str(n) for n in after['red_strong']])}\n"
+
+    if changed:
+        msg += f"\n\n🔄 <b>البوت انتبه - القائمة تغيرت!</b>\n"
+        if out_black or in_black:
+            msg += f"⚫ أسود: طلع {out_black} - دخل {in_black}\n"
+        if out_red or in_red:
+            msg += f"🔴 أحمر: طلع {out_red} - دخل {in_red}\n"
+        msg += f"⚫ القوي الجديد: {' - '.join([str(n) for n in after['black_strong']])}\n"
+        msg += f"🔴 القوي الجديد: {' - '.join([str(n) for n in after['red_strong']])}\n"
 
     send(chat_id, msg)
 
