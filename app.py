@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V401 (Each color alone + Dynamic + Window 115)."""
+"""Roulette bot — V502 (اقوى 5 + عمودين محبوبين + عمود مكروه + الكاسر)."""
 from __future__ import annotations
 
 import hmac
@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V401"
+BOT_VERSION = "V502"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -34,7 +34,7 @@ BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33,
 COL1 = [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34]
 COL2 = [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35]
 COL3 = [3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36]
-WINDOW = 115  # V401 - زدنا من 100 إلى 115 عشان التوازن يكون أثبت
+WINDOW = 190  # V502 - نحسب من آخر 190 لفة
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -71,39 +71,65 @@ def get_column(n: int) -> int:
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
-# ===== V401 - كل لون بروحه + ذكي + 115 =====
+# ===== V502 - أقوى 5 + عمودين محبوبين + عمود مكروه + الكاسر =====
 def get_dynamic(history: list[int]):
     recent = history[-WINDOW:] if len(history) > WINDOW else history
     freq = {}
     for n in recent: freq[n] = freq.get(n, 0) + 1
 
-    # --- الأسود بروحه: يحب عمود شنو؟ ---
-    black = [n for n in recent if n in BLACK_NUMBERS]
-    b_cnt = {1: 0, 2: 0, 3: 0}
-    for n in black: b_cnt[get_column(n)] += 1
-    black_fav_col = max(b_cnt, key=lambda k: b_cnt[k])
+    # آخر ظهور لكل رقم (الأحدث أولاً) عشان نكسر التعادل
+    last_pos = {}
+    for i, n in enumerate(reversed(recent)):
+        if n not in last_pos:
+            last_pos[n] = i
 
-    # --- الأحمر بروحه: يحب عمود شنو؟ ---
-    red = [n for n in recent if n in RED_NUMBERS]
-    r_cnt = {1: 0, 2: 0, 3: 0}
-    for n in red: r_cnt[get_column(n)] += 1
-    red_fav_col = max(r_cnt, key=lambda k: r_cnt[k])
+    # أقوى 5 على كل الطاولة، بدون لون وبدون عمود
+    # نستثني صفر من أقوى 5، لأنه ما له عمود
+    ranked = sorted(
+        [(n, c) for n, c in freq.items() if n != 0],
+        key=lambda x: (-x[1], last_pos.get(x[0], 999))
+    )
+    top5 = [n for n, c in ranked[:5]]
+    top5_with_count = ranked[:5]
 
-    # --- الأرقام على نفس العمود اللي يحبه ---
-    def col_numbers(col):
-        if col == 1: return COL1
-        if col == 2: return COL2
-        return COL3
-    black_candidates = [n for n in col_numbers(black_fav_col) if n in BLACK_NUMBERS]
-    red_candidates = [n for n in col_numbers(red_fav_col) if n in RED_NUMBERS]
-    black_strong = sorted(black_candidates, key=lambda x: (-freq.get(x, 0), x))[:8]
-    red_strong = sorted(red_candidates, key=lambda x: (-freq.get(x, 0), x))[:8]
+    # توزيع أقوى 5 على الأعمدة
+    col_count = {1: 0, 2: 0, 3: 0}
+    col_nums = {1: [], 2: [], 3: []}
+    for n, c in top5_with_count:
+        cc = get_column(n)
+        if cc == 0:
+            continue
+        col_count[cc] += 1
+        col_nums[cc].append(n)
+
+    # العمود المكروه = أقل عمود في أقوى 5
+    hated_col = min(col_count, key=lambda k: col_count[k])
+    loved_cols = [k for k in [1, 2, 3] if k != hated_col]
+
+    # الرقم الكاسر: إذا العمود المكروه فيه رقم واحد بس
+    breaker = None
+    clean = True
+    if col_count[hated_col] == 1:
+        clean = False
+        breaker = col_nums[hated_col][0]
+    elif col_count[hated_col] == 0:
+        clean = True
+        breaker = None
+
+    # أقوى 4 الحقيقيين بدون الكاسر
+    top4_real = [n for n in top5 if n != breaker] if breaker is not None else list(top5)
 
     return {
         "recent": recent, "freq": freq,
-        "black_fav_col": black_fav_col, "black_cnt": b_cnt,
-        "red_fav_col": red_fav_col, "red_cnt": r_cnt,
-        "black_strong": black_strong, "red_strong": red_strong,
+        "top5": top5, "top5_with_count": top5_with_count,
+        "top4_real": top4_real,
+        "col_count": col_count, "col_nums": col_nums,
+        "loved_cols": loved_cols, "hated_col": hated_col,
+        "breaker": breaker, "clean": clean,
+        # للتوافق مع الكود القديم
+        "black_fav_col": loved_cols[0], "red_fav_col": loved_cols[1],
+        "black_strong": top5, "red_strong": top5,
+        "black_cnt": col_count, "red_cnt": col_count,
     }
 
 def analyze_all(history: list[int]) -> str:
@@ -111,28 +137,31 @@ def analyze_all(history: list[int]) -> str:
     d = get_dynamic(history)
     freq = d["freq"]
     def fmt(nums): return " - ".join([f"{n}({freq.get(n,0)})" for n in nums])
-    return "\n".join([
-        f"🎯 <b>الفكرة - V401 - كل لون بروحه + ذكي + 115:</b>",
+    lines = [
+        f"🎯 <b>الفكرة - V502 - أقوى 5 + عمودين محبوبين + عمود مكروه + الكاسر:</b>",
         f"📊 نحسب من آخر {len(d['recent'])} لفة فقط",
-        f"\n⚫ <b>الأسود بروحه:</b>",
-        f"• عمود 1 = {d['black_cnt'][1]} مرة",
-        f"• عمود 2 = {d['black_cnt'][2]} مرة",
-        f"• عمود 3 = {d['black_cnt'][3]} مرة",
-        f"• 👉 <b>الأسود يحب عمود {d['black_fav_col']} أكثر</b>",
-        f"• أقوى أرقام سوداء في عمود {d['black_fav_col']} (نفس العمود اللي يحبه):",
-        f"  {fmt(d['black_strong'])}",
-        f"\n🔴 <b>الأحمر بروحه:</b>",
-        f"• عمود 1 = {d['red_cnt'][1]} مرة",
-        f"• عمود 2 = {d['red_cnt'][2]} مرة",
-        f"• عمود 3 = {d['red_cnt'][3]} مرة",
-        f"• 👉 <b>الأحمر يحب عمود {d['red_fav_col']} أكثر</b>",
-        f"• أقوى أرقام حمراء في عمود {d['red_fav_col']} (نفس العمود اللي يحبه):",
-        f"  {fmt(d['red_strong'])}",
-        f"\n<b>القاعدة:</b>",
-        f"✅ إذا طاح رقم من القوي، العب على قائمة لونه",
-        f"❌ إذا طاح رقم مو من القوي، لا تلعب",
-        f"🔄 إذا تغير العمود اللي يحبه اللون، البوت يغير القائمة بنفسه",
-    ])
+        f"\n<b>أقوى 5 أرقام:</b>",
+        f"  {fmt(d['top5'])}",
+        f"\n<b>توزيع أقوى 5 على الأعمدة:</b>",
+        f"• عمود 1 = {d['col_count'][1]} رقم: {' - '.join([str(n) for n in d['col_nums'][1]]) if d['col_nums'][1] else 'ماكو'}",
+        f"• عمود 2 = {d['col_count'][2]} رقم: {' - '.join([str(n) for n in d['col_nums'][2]]) if d['col_nums'][2] else 'ماكو'}",
+        f"• عمود 3 = {d['col_count'][3]} رقم: {' - '.join([str(n) for n in d['col_nums'][3]]) if d['col_nums'][3] else 'ماكو'}",
+        f"\n• 👉 <b>العمودين المحبوبين: عمود {d['loved_cols'][0]} + عمود {d['loved_cols'][1]}</b>",
+        f"• 👉 <b>العمود المكروه: عمود {d['hated_col']}</b>",
+    ]
+    if d["clean"]:
+        lines.append(f"\n✅ <b>الفكرة نظيفة، ماكو كاسر</b>")
+        lines.append(f"• العب على أقوى 5 كلهم: {fmt(d['top5'])}")
+    else:
+        lines.append(f"\n⚠️ <b>الرقم الكاسر: {d['breaker']} - انتبه منه!</b>")
+        lines.append(f"• {d['breaker']} هو الوحيد اللي راح على عمود {d['hated_col']} من أقوى 5")
+        lines.append(f"• أقوى 4 الحقيقيين (بدون الكاسر): {fmt([n for n in d['top5'] if n != d['breaker']])}")
+    lines.append(f"\n<b>القاعدة:</b>")
+    lines.append(f"✅ إذا طاح رقم من أقوى 5، العب على أقوى 5")
+    lines.append(f"❌ إذا طاح رقم مو من أقوى 5، لا تلعب")
+    lines.append(f"⚠️ إذا فيه كاسر، انتبه منه، لا تلعب عليه بقوة")
+    lines.append(f"🔄 إذا تغير أقوى 5 أو العمود المكروه، البوت يغير القائمة بنفسه")
+    return "\n".join(lines)
 
 def parse_numbers(text: str) -> list[int]:
     normalized = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text).strip()
@@ -222,7 +251,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة - كل لون بروحه + ذكي + 115:\n  ⚫ الأسود بروحه: يحسب عموده المفضل من آخر 115\n  🔴 الأحمر بروحه: يحسب عموده المفضل من آخر 115\n  الأرقام على نفس العمود اللي يحبه لونها\n  إذا تغير العمود، البوت يغير القائمة بنفسه\n\n  ✅ إذا طاح رقم من القوي، العب على قائمة لونه\n  ❌ إذا طاح رقم مو من القوي، لا تلعب\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة القوية الحالية\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة - أقوى 5 + عمودين محبوبين + عمود مكروه + الكاسر:\n  🎯 نحسب أقوى 5 أرقام من آخر 190 لفة\n  📊 أقوى 5 يحبون عمودين، وعمود واحد مكروه\n  ⚠️ إذا عمود فيه رقم واحد بس من أقوى 5، هذا الرقم هو الكاسر، انتبه منه\n\n  ✅ إذا طاح رقم من أقوى 5، العب على أقوى 5\n  ❌ إذا طاح رقم مو من أقوى 5، لا تلعب\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً (190 رقم)\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة القوية الحالية\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -247,44 +276,50 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     save_user(chat_id, history=history, loss_streak=0, pending_avoid=[])
     after = get_dynamic(history)
 
-    color = get_color(number)
-    is_strong = False
-    strong_list = []
-    fav_col = 0
-    if color == "BLACK" and number in before["black_strong"]:
-        is_strong = True; strong_list = before["black_strong"]; fav_col = before["black_fav_col"]
-    elif color == "RED" and number in before["red_strong"]:
-        is_strong = True; strong_list = before["red_strong"]; fav_col = before["red_fav_col"]
+    is_strong = number in before["top5"]
+    is_breaker = (before["breaker"] is not None and number == before["breaker"])
 
-    changed_col = (before["black_fav_col"] != after["black_fav_col"]) or (before["red_fav_col"] != after["red_fav_col"])
-    changed_list = (before["black_strong"] != after["black_strong"]) or (before["red_strong"] != after["red_strong"])
+    changed_list = (before["top5"] != after["top5"])
+    changed_hated = (before["hated_col"] != after["hated_col"])
+    changed_breaker = (before["breaker"] != after["breaker"])
 
     msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number}\n📚 المجموع: {len(history)}"
 
     if is_strong:
-        nums_txt = " - ".join([str(n) for n in strong_list])
-        msg += f"\n\n✅✅✅✅✅✅✅✅\n<b>✅ {number} موجود في أقوى أرقام {get_color_ar(color)} - العب!</b>\n✅✅✅✅✅✅✅✅\n{format_number_with_line(number)}\n"
-        msg += f"• <b>الرقم اللي طاح: {number} - موجود في القوي ✅</b>\n"
-        msg += f"• <b>{get_color_ar(color)} يحب عمود {fav_col}</b>\n"
-        msg += f"• 👉 <b>العب على أقوى أرقام {get_color_ar(color)} في عمود {fav_col}:</b>\n  {nums_txt}\n"
+        nums_txt = " - ".join([str(n) for n in before["top5"]])
+        msg += f"\n\n✅✅✅✅✅✅✅✅\n<b>✅ {number} موجود في أقوى 5 - العب!</b>\n✅✅✅✅✅✅✅✅\n{format_number_with_line(number)}\n"
+        if is_breaker:
+            msg += f"• <b>⚠️ انتبه! {number} هو الرقم الكاسر!</b>\n"
+            msg += f"• <b>هو الوحيد اللي راح على العمود المكروه (عمود {before['hated_col']})</b>\n"
+            msg += f"• 👉 <b>لا تلعب عليه بقوة، العب على أقوى 4 الحقيقيين:</b>\n  {' - '.join([str(n) for n in before['top4_real']])}\n"
+        else:
+            msg += f"• <b>الرقم اللي طاح: {number} - موجود في القوي ✅</b>\n"
+            msg += f"• <b>العمودين المحبوبين: عمود {before['loved_cols'][0]} + عمود {before['loved_cols'][1]}</b>\n"
+            msg += f"• <b>العمود المكروه: عمود {before['hated_col']}</b>\n"
+            if before["breaker"] is not None:
+                msg += f"• ⚠️ <b>الكاسر: {before['breaker']} - انتبه منه</b>\n"
+            msg += f"• 👉 <b>العب على أقوى 5:</b>\n  {nums_txt}\n"
         msg += f"\n⚡ <b>العب الحين على اللفة الجاية</b>"
     else:
-        msg += f"\n\n❌❌❌❌❌❌❌❌\n<b>❌ {number} مو موجود في القوي - لا تلعب</b>\n❌❌❌❌❌❌❌❌\n{format_number_with_line(number)}\n"
-        msg += f"• <b>الرقم اللي طاح: {number} - مو من الأرقام القوية، أو مو في العمود اللي يحبه لونه</b>\n"
+        msg += f"\n\n❌❌❌❌❌❌❌❌\n<b>❌ {number} مو موجود في أقوى 5 - لا تلعب</b>\n❌❌❌❌❌❌❌❌\n{format_number_with_line(number)}\n"
+        msg += f"• <b>الرقم اللي طاح: {number} - مو من الأرقام القوية</b>\n"
         msg += f"• 👉 <b>لا تلعب، انتظر اللفة الجاية</b>\n"
-        if color == "BLACK":
-            msg += f"• ⚫ الأسود يحب عمود {after['black_fav_col']}، والقوي: {' - '.join([str(n) for n in after['black_strong']])}\n"
-        elif color == "RED":
-            msg += f"• 🔴 الأحمر يحب عمود {after['red_fav_col']}، والقوي: {' - '.join([str(n) for n in after['red_strong']])}\n"
+        msg += f"• 🎯 أقوى 5 الحين: {' - '.join([str(n) for n in after['top5']])}\n"
+        if after["breaker"] is not None:
+            msg += f"• ⚠️ الكاسر: {after['breaker']} - انتبه منه\n"
 
-    if changed_col or changed_list:
+    if changed_list or changed_hated or changed_breaker:
         msg += f"\n\n🔄 <b>البوت انتبه - تغير!</b>\n"
-        if before["black_fav_col"] != after["black_fav_col"]:
-            msg += f"⚫ الأسود كان يحب عمود {before['black_fav_col']}، الحين يحب عمود {after['black_fav_col']}\n"
-        if before["red_fav_col"] != after["red_fav_col"]:
-            msg += f"🔴 الأحمر كان يحب عمود {before['red_fav_col']}، الحين يحب عمود {after['red_fav_col']}\n"
-        msg += f"⚫ القوي الجديد (عمود {after['black_fav_col']}): {' - '.join([str(n) for n in after['black_strong']])}\n"
-        msg += f"🔴 القوي الجديد (عمود {after['red_fav_col']}): {' - '.join([str(n) for n in after['red_strong']])}\n"
+        if before["hated_col"] != after["hated_col"]:
+            msg += f"🚫 العمود المكروه كان عمود {before['hated_col']}، الحين عمود {after['hated_col']}\n"
+        if before["breaker"] != after["breaker"]:
+            if after["breaker"] is None:
+                msg += f"✅ الكاسر راح، الحين الفكرة نظيفة، ماكو كاسر\n"
+            else:
+                msg += f"⚠️ الكاسر الجديد: {after['breaker']} - انتبه منه! (كان {before['breaker']})\n"
+        msg += f"🎯 أقوى 5 الجدد: {' - '.join([str(n) for n in after['top5']])}\n"
+        msg += f"👍 العمودين المحبوبين الجدد: عمود {after['loved_cols'][0]} + عمود {after['loved_cols'][1]}\n"
+        msg += f"🚫 العمود المكروه الجديد: عمود {after['hated_col']}\n"
 
     send(chat_id, msg)
 
