@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V504 (8 ارقام تحب عمود واحد خلال 125 لفة)."""
+"""Roulette bot — V505 (5 ارقام من كل مربع ما تحب ترجع لمربعها خلال 125)."""
 from __future__ import annotations
 
 import hmac
@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V504"
+BOT_VERSION = "V505"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -34,7 +34,7 @@ BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33,
 COL1 = [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34]
 COL2 = [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35]
 COL3 = [3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36]
-WINDOW = 125  # V504 - نحسب من آخر 125 لفة فقط
+WINDOW = 125  # V505 - نحسب من آخر 125 لفة فقط
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -54,15 +54,19 @@ def get_dozen(n: int) -> int:
     if 13 <= n <= 24: return 2
     return 3
 def get_dozen_name(d: int) -> str:
-    if d == 1: return "الأولى"
-    if d == 2: return "الثانية"
-    if d == 3: return "الثالثة"
-    return ""
-def get_dozen_example(d: int) -> str:
+    if d == 1: return "صغير"
+    if d == 2: return "وسط"
+    if d == 3: return "كبير"
+    return "صفر"
+def get_dozen_range(d: int) -> str:
     if d == 1: return "1-12"
     if d == 2: return "13-24"
     if d == 3: return "25-36"
-    return ""
+    return "0"
+def get_dozen_numbers(d: int):
+    if d == 1: return list(range(1, 13))
+    if d == 2: return list(range(13, 25))
+    return list(range(25, 37))
 def get_column(n: int) -> int:
     if n == 0: return 0
     if n in COL1: return 1
@@ -75,95 +79,83 @@ def get_column_numbers(c: int):
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
-# ===== V504 - 8 ارقام تحب عمود واحد خلال 125 =====
+# ===== V505 - 5 ارقام من كل مربع ما تحب ترجع لمربعها =====
 def get_dynamic(history: list[int]):
     recent = history[-WINDOW:] if len(history) > WINDOW else history
     freq = {}
     for n in recent: freq[n] = freq.get(n, 0) + 1
 
-    # لكل رقم: كم مرة اللفة اللي بعده طاحت على عمود 1 / 2 / 3
-    # trans[n] = {1: عدد, 2: عدد, 3: عدد, 0: عدد, total: عدد}
+    # لكل رقم: كم مرة رجع لمربعه في اللفة اللي بعده
+    # trans[n] = {return: عدد مرات الرجوع لنفس المربع, total: عدد مرات ظهوره}
     trans = {}
     for i in range(len(recent) - 1):
         cur = recent[i]
         nxt = recent[i + 1]
-        nc = get_column(nxt)
+        d_cur = get_dozen(cur)
+        d_nxt = get_dozen(nxt)
+        if d_cur == 0:
+            continue
         if cur not in trans:
-            trans[cur] = {1: 0, 2: 0, 3: 0, 0: 0, "total": 0}
-        trans[cur][nc] += 1
+            trans[cur] = {"return": 0, "total": 0}
         trans[cur]["total"] += 1
+        if d_nxt == d_cur:
+            trans[cur]["return"] += 1
 
-    # لكل عمود هدف، رتب الأرقام حسب حبها لهذا العمود
-    # الحب = كم مرة جاء بعده هذا العمود، ثم النسبة
-    best = None
-    for target in [1, 2, 3]:
+    # من كل مربع، ناخذ 5 ارقام اقل حب للرجوع لمربعها
+    # الترتيب: اقل نسبة رجوع اولاً، ثم اكثر ظهوراً
+    groups = {}  # dozen -> list of (n, return, total, ratio)
+    all_triggers = {}
+    for d in [1, 2, 3]:
         scored = []
-        for n, d in trans.items():
-            cnt = d[target]
-            total = d["total"]
-            if total == 0:
-                continue
-            ratio = cnt / total if total else 0
-            # لازم الرقم طاح على الأقل مرتين عشان نحسبه
+        for n in get_dozen_numbers(d):
+            t = trans.get(n, {"return": 0, "total": 0})
+            total = t["total"]
+            ret = t["return"]
             if total < 2:
+                # اذا ما طاح كثير، نحطه في الاخير، ما نعتمد عليه
+                ratio = 1.0
+                scored.append((n, ret, total, ratio))
                 continue
-            scored.append((n, cnt, total, ratio, d))
-        # ترتيب: الأكثر حباً لهذا العمود أولاً، ثم النسبة
-        scored.sort(key=lambda x: (-x[1], -x[3], -x[2]))
-        top8 = scored[:8]
-        total_love = sum(x[1] for x in top8)
-        total_all = sum(x[2] for x in top8)
-        avg_ratio = (total_love / total_all) if total_all else 0
-        candidate = {
-            "target": target,
-            "top8": [x[0] for x in top8],
-            "top8_detail": top8,
-            "total_love": total_love,
-            "total_all": total_all,
-            "avg_ratio": avg_ratio,
-        }
-        if best is None or candidate["total_love"] > best["total_love"]:
-            best = candidate
-
-    # إذا ما لقينا 8، خذ اللي موجود
-    if best is None:
-        best = {"target": 1, "top8": [], "top8_detail": [], "total_love": 0, "total_all": 0, "avg_ratio": 0}
+            ratio = ret / total if total else 1.0
+            scored.append((n, ret, total, ratio))
+        # اقل نسبة رجوع اولاً، ثم اكثر تكراراً
+        scored.sort(key=lambda x: (x[3], -x[2], x[0]))
+        top5 = scored[:5]
+        groups[d] = top5
+        for n, ret, total, ratio in top5:
+            all_triggers[n] = {"dozen": d, "return": ret, "total": total, "ratio": ratio}
 
     return {
-        "recent": recent, "freq": freq,
-        "trans": trans,
-        "target_col": best["target"],
-        "trigger8": best["top8"],
-        "trigger_detail": best["top8_detail"],
-        "total_love": best["total_love"],
-        "total_all": best["total_all"],
-        "avg_ratio": best["avg_ratio"],
-        # للتوافق
-        "top5": best["top8"],
-        "loved_cols": [best["target"]],
-        "hated_col": best["target"],
+        "recent": recent, "freq": freq, "trans": trans,
+        "groups": groups, "triggers": all_triggers,
+        "trigger_list": list(all_triggers.keys()),
+        # للتوافق مع الكود القديم
+        "top5": list(all_triggers.keys()),
+        "loved_cols": [], "hated_col": None,
         "breaker": None, "clean": True,
-        "black_strong": best["top8"], "red_strong": best["top8"],
+        "black_strong": list(all_triggers.keys()), "red_strong": list(all_triggers.keys()),
     }
 
 def analyze_all(history: list[int]) -> str:
     if not history: return "❌ لا توجد بيانات كافية."
     d = get_dynamic(history)
-    target = d["target_col"]
     lines = [
-        f"🎯 <b>الفكرة - V504 - 8 ارقام تحب عمود واحد خلال 125:</b>",
+        f"🎯 <b>الفكرة - V505 - 5 ارقام من كل مربع ما تحب ترجع لمربعها خلال 125:</b>",
         f"📊 نحسب من آخر {len(d['recent'])} لفة فقط",
-        f"\n<b>العمود المحبوب:</b> عمود {target} = {' - '.join([str(n) for n in get_column_numbers(target)])}",
-        f"\n<b>الـ 8 أرقام اللي تحب عمود {target}:</b>",
     ]
-    for n, cnt, total, ratio, det in d["trigger_detail"]:
-        own_col = get_column(n)
-        lines.append(f"• <b>{n}</b> (عمود {own_col}) - طاح {total} مرة، بعده جاء عمود {target} {cnt} مرة ({int(ratio*100)}%) - يحب عمود {target}")
-    lines.append(f"\n📊 مجموع الحب: {d['total_love']} من {d['total_all']} مرة ({int(d['avg_ratio']*100)}%) جاء بعد هذول 8 عمود {target}")
+    for dozen in [1, 2, 3]:
+        name = get_dozen_name(dozen)
+        rng = get_dozen_range(dozen)
+        lines.append(f"\n<b>مربع {name} ({rng}) - 5 ما يحبون يرجعون لـ {name}:</b>")
+        for n, ret, total, ratio in d["groups"][dozen]:
+            lines.append(f"• <b>{n}</b> - طاح {total} مرة، رجع لمربعه {ret} مرة فقط ({int(ratio*100)}% رجوع) - ما يحب يرجع")
+    lines.append(f"\n<b>المجموع: 15 رقم (5 + 5 + 5)</b>")
     lines.append(f"\n<b>القاعدة:</b>")
-    lines.append(f"✅ إذا طاح واحد من الـ 8، العب على <b>عمود {target} كامل</b>")
-    lines.append(f"❌ إذا طاح رقم مو من الـ 8، لا تلعب")
-    lines.append(f"🔄 إذا تغيرت الـ 8 أو تغير العمود المحبوب، البوت يغيرهم بنفسه")
+    lines.append(f"✅ طاح رقم من الـ 5 حق الصغير 👉 العب على <b>وسط + كبير (13-36)</b> - مو صغير")
+    lines.append(f"✅ طاح رقم من الـ 5 حق الوسط 👉 العب على <b>صغير + كبير (1-12 و 25-36)</b> - مو وسط")
+    lines.append(f"✅ طاح رقم من الـ 5 حق الكبير 👉 العب على <b>صغير + وسط (1-24)</b> - مو كبير")
+    lines.append(f"❌ إذا طاح رقم مو من الـ 15، لا تلعب")
+    lines.append(f"🔄 إذا تغيرت الـ 5 أو تغير المربع، البوت يغيرهم بنفسه")
     return "\n".join(lines)
 
 def parse_numbers(text: str) -> list[int]:
@@ -254,11 +246,11 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة - 8 ارقام تحب عمود واحد خلال 125:\n  🎯 ناخذ آخر 125 لفة\n  🔍 لكل رقم نشوف اللفة اللي بعده على أي عمود طاحت\n  ❤️ نلاقي 8 ارقام كلهم يحبون نفس العمود\n  مثال: 5 (عمود 2) يحب 1، 36 (عمود 3) يحب 1، 7 (عمود 1) يحب 1\n  ✅ إذا طاح واحد من الـ 8، العب على العمود اللي يحبونه\n  ❌ إذا طاح رقم مو من الـ 8، لا تلعب\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً (125 رقم)\n2) بعدها كل لفة كرقم واحد\n3) /status = الـ 8 والعمود المحبوب الحالي\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة - 5 ارقام من كل مربع ما تحب ترجع لمربعها خلال 125:\n  🎯 مربع صغير = 1-12، وسط = 13-24، كبير = 25-36\n  🔍 من كل مربع ناخذ 5 ارقام اقل رجوع لمربعها\n  ❤️ هذول 5 ما يحبون يرجعون لمربعهم\n  ✅ إذا طاح واحد منهم، العب على المربعين الثانيين\n  مثال: طاح 5 (صغير، ما يحب يرجع) 👉 العب على وسط + كبير\n  ❌ إذا طاح رقم مو من الـ 15، لا تلعب\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً (125 رقم)\n2) بعدها كل لفة كرقم واحد\n3) /status = الـ 15 والمربعات الحالية\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
-    dz = get_dozen(green_num); dz_name = get_dozen_name(dz) if dz != 0 else "صفر"; dz_ex = get_dozen_example(dz) if dz != 0 else ""
+    dz = get_dozen(green_num); dz_name = get_dozen_name(dz) if dz != 0 else "صفر"; dz_ex = get_dozen_range(dz) if dz != 0 else ""
     send(chat_id, f"🟢🟢🟢🟢🟢🟢🟢🟢\n<b>{mention}تنبيه علامة خضرا!</b>\n🟢🟢🟢🟢🟢🟢🟢🟢\n\n{format_number_with_line(green_num)}\n\n📍 <b>الرقم:</b> {green_num} عليه علامة خضرا 100x\n📦 <b>دزينته:</b> الدزينة {dz_name} ({dz_ex})\n\n👉 <b>انتبه! العلامة الخضرا طاحت على {green_num}</b>\n{mention}")
 
 def handle_new_history(chat_id: str, numbers: list[int]) -> None:
@@ -279,32 +271,35 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     save_user(chat_id, history=history, loss_streak=0, pending_avoid=[])
     after = get_dynamic(history)
 
-    is_trigger = number in before["trigger8"]
-    target = before["target_col"]
-
-    changed_trigger = (before["trigger8"] != after["trigger8"])
-    changed_target = (before["target_col"] != after["target_col"])
-
+    info = before["triggers"].get(number)
+    is_trigger = info is not None
     msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number}\n📚 المجموع: {len(history)}"
 
     if is_trigger:
-        col_nums = " - ".join([str(n) for n in get_column_numbers(target)])
-        msg += f"\n\n✅✅✅✅✅✅✅✅\n<b>✅ {number} موجود في الـ 8 اللي يحبون عمود {target} - العب!</b>\n✅✅✅✅✅✅✅✅\n{format_number_with_line(number)}\n"
-        msg += f"• <b>الرقم اللي طاح: {number} - عموده {get_column(number)}، بس يحب عمود {target} ❤️</b>\n"
-        msg += f"• 👉 <b>العب الحين على عمود {target} كامل:</b>\n  {col_nums}\n"
-        msg += f"\n⚡ <b>العب الحين على اللفة الجاية - عمود {target}</b>"
+        d = info["dozen"]
+        name = get_dozen_name(d)
+        # المربعين اللي نلعب عليهم = كل المربعات ما عدا مربعه
+        others = [x for x in [1, 2, 3] if x != d]
+        others_str = " + ".join([f"{get_dozen_name(x)} ({get_dozen_range(x)})" for x in others])
+        msg += f"\n\n✅✅✅✅✅✅✅✅\n<b>✅ {number} موجود في الـ 5 حق مربع {name} - ما يحب يرجع - العب!</b>\n✅✅✅✅✅✅✅✅\n{format_number_with_line(number)}\n"
+        msg += f"• <b>الرقم اللي طاح: {number} - مربعه {name} ({get_dozen_range(d)})، بس ما يحب يرجع له ❤️</b>\n"
+        msg += f"• طاح {info['total']} مرة، رجع لمربعه {info['return']} مرة فقط ({int(info['ratio']*100)}%)\n"
+        msg += f"• 👉 <b>العب الحين على: {others_str}</b>\n"
+        msg += f"\n⚡ <b>العب الحين على اللفة الجاية - مو {name}</b>"
     else:
-        msg += f"\n\n❌❌❌❌❌❌❌❌\n<b>❌ {number} مو من الـ 8 اللي يحبون عمود {target} - لا تلعب</b>\n❌❌❌❌❌❌❌❌\n{format_number_with_line(number)}\n"
-        msg += f"• <b>الرقم اللي طاح: {number} - مو من الـ 8</b>\n"
+        msg += f"\n\n❌❌❌❌❌❌❌❌\n<b>❌ {number} مو من الـ 15 - لا تلعب</b>\n❌❌❌❌❌❌❌❌\n{format_number_with_line(number)}\n"
+        msg += f"• <b>الرقم اللي طاح: {number} - مو من الـ 15</b>\n"
         msg += f"• 👉 <b>لا تلعب، انتظر اللفة الجاية</b>\n"
-        msg += f"• 🎯 الـ 8 الحين: {' - '.join([str(n) for n in after['trigger8']])} - يحبون عمود {after['target_col']}\n"
+        # نعرض الـ 15 الحالية
+        for dozen in [1, 2, 3]:
+            lst = " - ".join([str(x[0]) for x in after["groups"][dozen]])
+            msg += f"• {get_dozen_name(dozen)}: {lst}\n"
 
-    if changed_trigger or changed_target:
+    if before["trigger_list"] != after["trigger_list"]:
         msg += f"\n\n🔄 <b>البوت انتبه - تغير!</b>\n"
-        if before["target_col"] != after["target_col"]:
-            msg += f"❤️ العمود المحبوب كان عمود {before['target_col']}، الحين عمود {after['target_col']}\n"
-        msg += f"🎯 الـ 8 الجدد: {' - '.join([str(n) for n in after['trigger8']])}\n"
-        msg += f"❤️ يحبون عمود {after['target_col']}\n"
+        for dozen in [1, 2, 3]:
+            lst = " - ".join([str(x[0]) for x in after["groups"][dozen]])
+            msg += f"🎯 {get_dozen_name(dozen)}: {lst}\n"
 
     send(chat_id, msg)
 
