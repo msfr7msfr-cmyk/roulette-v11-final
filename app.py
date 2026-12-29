@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V506 (كبير 4 سوده + صغير 4 سوده + وسط 4 حمرا ما تحب ترجع لمربعها خلال 125)."""
+"""Roulette bot — V507 (صغيرة 1-6 + كبيرة 31-36 + وسط 15-21-24 - المربع اللي ما يحبونه خلال 125)."""
 from __future__ import annotations
 
 import hmac
@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V506"
+BOT_VERSION = "V507"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -34,7 +34,7 @@ BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33,
 COL1 = [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34]
 COL2 = [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35]
 COL3 = [3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36]
-WINDOW = 125  # V506 - نحسب من آخر 125 لفة فقط
+WINDOW = 125  # V507 - نحسب من آخر 125 لفة فقط
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -79,96 +79,95 @@ def get_column_numbers(c: int):
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
-# ===== V506 - كبير 4 سوده + صغير 4 سوده + وسط 4 حمرا =====
-# المربعات المطلوبة:
-# كبير (3) = أسود BLACK فقط، 4 ارقام
-# صغير (1) = أسود BLACK فقط، 4 ارقام
-# وسط (2) = أحمر RED فقط، 4 ارقام
-WANTED = {
-    3: ("BLACK", 4),  # كبير - سوده
-    1: ("BLACK", 4),  # صغير - سوده
-    2: ("RED", 4),    # وسط - حمرا
-}
+# ===== V507 - ارقام ثابتة =====
+SMALL_FIXED = [1, 2, 3, 4, 5, 6]
+BIG_FIXED = [31, 32, 33, 34, 35, 36]
+MID_FIXED = [15, 21, 24]
+
+# كل مجموعة: اسمها + ارقامها
+GROUPS_DEF = [
+    ("صغيرة", SMALL_FIXED),
+    ("كبيرة", BIG_FIXED),
+    ("وسط", MID_FIXED),
+]
 
 def get_dynamic(history: list[int]):
     recent = history[-WINDOW:] if len(history) > WINDOW else history
     freq = {}
     for n in recent: freq[n] = freq.get(n, 0) + 1
 
-    # لكل رقم: كم مرة رجع لمربعه في اللفة اللي بعده
-    trans = {}
-    for i in range(len(recent) - 1):
-        cur = recent[i]
-        nxt = recent[i + 1]
-        d_cur = get_dozen(cur)
-        d_nxt = get_dozen(nxt)
-        if d_cur == 0:
-            continue
-        if cur not in trans:
-            trans[cur] = {"return": 0, "total": 0}
-        trans[cur]["total"] += 1
-        if d_nxt == d_cur:
-            trans[cur]["return"] += 1
-
-    # من كل مربع، ناخذ 4 ارقام باللون المطلوب، اقل حب للرجوع لمربعها
+    # لكل مجموعة: بعد ما يطيح رقم منها، وين تروح اللفة اللي بعده؟ نحسب مربعات 1-2-3
     groups = {}
-    all_triggers = {}
-    for d, (color, count) in WANTED.items():
-        scored = []
-        for n in get_dozen_numbers(d):
-            # فلتر اللون
-            if color == "BLACK" and n not in BLACK_NUMBERS:
-                continue
-            if color == "RED" and n not in RED_NUMBERS:
-                continue
-            t = trans.get(n, {"return": 0, "total": 0})
-            total = t["total"]
-            ret = t["return"]
-            if total < 2:
-                ratio = 1.0
-            else:
-                ratio = ret / total if total else 1.0
-            scored.append((n, ret, total, ratio, color))
-        # اقل نسبة رجوع اولاً، ثم اكثر تكراراً
-        scored.sort(key=lambda x: (x[3], -x[2], x[0]))
-        top = scored[:count]
-        groups[d] = top
-        for n, ret, total, ratio, color in top:
-            all_triggers[n] = {"dozen": d, "return": ret, "total": total, "ratio": ratio, "color": color}
+    triggers = {}  # رقم -> {group, hated, bet_dozens, counts}
+    for gname, nums in GROUPS_DEF:
+        counts = {1: 0, 2: 0, 3: 0, 0: 0}
+        total = 0
+        for i in range(len(recent) - 1):
+            cur = recent[i]
+            nxt = recent[i + 1]
+            if cur in nums:
+                d = get_dozen(nxt)
+                counts[d] += 1
+                total += 1
+        # المربع اللي ما يحبونه = اقل عدد من بين 1-2-3 (بدون صفر)
+        min_c = min(counts[1], counts[2], counts[3])
+        hated = [d for d in [1, 2, 3] if counts[d] == min_c]
+        # المربعات اللي نلعب عليها = كل المربعات ما عدا اللي ما يحبونها
+        bet = [d for d in [1, 2, 3] if d not in hated]
+        # المربع اللي يحبونه = اكثر عدد
+        max_c = max(counts[1], counts[2], counts[3])
+        loved = [d for d in [1, 2, 3] if counts[d] == max_c]
+        groups[gname] = {
+            "nums": nums, "counts": counts, "total": total,
+            "hated": hated, "bet": bet, "loved": loved,
+            "min_c": min_c, "max_c": max_c,
+        }
+        for n in nums:
+            triggers[n] = {"group": gname, "hated": hated, "bet": bet, "loved": loved, "counts": counts, "total": total}
 
     return {
-        "recent": recent, "freq": freq, "trans": trans,
-        "groups": groups, "triggers": all_triggers,
-        "trigger_list": list(all_triggers.keys()),
-        "top5": list(all_triggers.keys()),
+        "recent": recent, "freq": freq, "trans": {},
+        "groups": groups, "triggers": triggers,
+        "trigger_list": list(triggers.keys()),
+        "top5": list(triggers.keys()),
         "loved_cols": [], "hated_col": None,
         "breaker": None, "clean": True,
-        "black_strong": list(all_triggers.keys()), "red_strong": list(all_triggers.keys()),
+        "black_strong": list(triggers.keys()), "red_strong": list(triggers.keys()),
     }
+
+def format_bet(bet: list[int]) -> str:
+    if not bet:
+        return "لا تلعب - كل المربعات متساوية"
+    return " + ".join([f"{get_dozen_name(d)} ({get_dozen_range(d)})" for d in bet])
+
+def format_hated(hated: list[int]) -> str:
+    return " + ".join([f"{get_dozen_name(d)} ({get_dozen_range(d)})" for d in hated])
 
 def analyze_all(history: list[int]) -> str:
     if not history: return "❌ لا توجد بيانات كافية."
     d = get_dynamic(history)
     lines = [
-        f"🎯 <b>الفكرة - V506 - خلال 125:</b>",
+        f"🎯 <b>الفكرة - V507 - المربع اللي ما يحبونه خلال 125:</b>",
         f"📊 نحسب من آخر {len(d['recent'])} لفة فقط",
     ]
-    # ترتيب العرض: كبير، صغير، وسط
-    for dozen in [3, 1, 2]:
-        name = get_dozen_name(dozen)
-        rng = get_dozen_range(dozen)
-        color, _ = WANTED[dozen]
-        color_ar = "⚫ سوده" if color == "BLACK" else "🔴 حمرا"
-        lines.append(f"\n<b>مربع {name} ({rng}) - 4 {color_ar} ما تحب ترجع لـ {name}:</b>")
-        for n, ret, total, ratio, _c in d["groups"][dozen]:
-            lines.append(f"• <b>{n}</b> {color_ar} - طاح {total} مرة، رجع لمربعه {ret} مرة فقط ({int(ratio*100)}% رجوع) - ما يحب يرجع")
-    lines.append(f"\n<b>المجموع: 12 رقم (4 + 4 + 4)</b>")
+    for gname, nums in GROUPS_DEF:
+        g = d["groups"][gname]
+        nums_str = " - ".join([str(x) for x in nums])
+        lines.append(f"\n<b>مجموعة {gname}: {nums_str}</b>")
+        lines.append(f"• طاحوا {g['total']} مرة")
+        for dz in [1, 2, 3]:
+            lines.append(f"  - بعدهم راح لـ {get_dozen_name(dz)} ({get_dozen_range(dz)}): {g['counts'][dz]} مرة")
+        if g["counts"][0] > 0:
+            lines.append(f"  - بعدهم راح لـ صفر: {g['counts'][0]} مرة")
+        lines.append(f"• ❤️ يحبون: {format_bet(g['loved'])} ({g['max_c']} مرة)")
+        lines.append(f"• 💔 ما يحبون: {format_hated(g['hated'])} ({g['min_c']} مرة فقط)")
+        lines.append(f"• 👉 <b>العب على: {format_bet(g['bet'])}</b>")
     lines.append(f"\n<b>القاعدة:</b>")
-    lines.append(f"✅ طاح رقم من الـ 4 سوده حق الكبير 👉 العب على <b>صغير + وسط (1-24)</b> - مو كبير")
-    lines.append(f"✅ طاح رقم من الـ 4 سوده حق الصغير 👉 العب على <b>وسط + كبير (13-36)</b> - مو صغير")
-    lines.append(f"✅ طاح رقم من الـ 4 حمرا حق الوسط 👉 العب على <b>صغير + كبير (1-12 و 25-36)</b> - مو وسط")
-    lines.append(f"❌ إذا طاح رقم مو من الـ 12، لا تلعب")
-    lines.append(f"🔄 إذا تغيرت الـ 4 أو تغير المربع، البوت يغيرهم بنفسه")
+    lines.append(f"✅ طاح 1 - 6 👉 شوف المربع اللي ما يحبونه، العب على عكسه")
+    lines.append(f"✅ طاح 31 - 36 👉 شوف المربع اللي ما يحبونه، العب على عكسه")
+    lines.append(f"✅ طاح 15 / 21 / 24 👉 شوف المربع اللي ما يحبونه، العب على عكسه")
+    lines.append(f"❌ إذا طاح رقم مو من هذول 15 رقم، لا تلعب")
+    lines.append(f"🔄 المربع اللي ما يحبونه يتغير كل 125، البوت يغيره بنفسه")
     return "\n".join(lines)
 
 def parse_numbers(text: str) -> list[int]:
@@ -259,7 +258,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة - 4 + 4 + 4 ما تحب ترجع لمربعها خلال 125:\n  🎯 مربع كبير = 25-36 👉 4 سوده\n  🎯 مربع صغير = 1-12 👉 4 سوده\n  🎯 مربع وسط = 13-24 👉 4 حمرا\n  🔍 من كل مربع ناخذ 4 باللون المطلوب اقل رجوع لمربعها\n  ✅ إذا طاح واحد من الـ 12، العب على المربعين الثانيين\n  مثال: طاح 31 (كبير أسود) 👉 العب على صغير + وسط\n  ❌ إذا طاح رقم مو من الـ 12، لا تلعب\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً (125 رقم)\n2) بعدها كل لفة كرقم واحد\n3) /status = الـ 12 والمربعات الحالية\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة - المربع اللي ما يحبونه خلال 125:\n  🎯 صغيرة ثابتة: 1 - 2 - 3 - 4 - 5 - 6\n  🎯 كبيرة ثابتة: 31 - 32 - 33 - 34 - 35 - 36\n  🎯 وسط ثابتة: 15 - 21 - 24 فقط\n  🔍 البوت يحسب بعد كل مجموعة وين تروح، ويطلع المربع اللي ما تحبه\n  ✅ إذا طاح واحد من هذول 15، العب على عكس المربع اللي ما يحبه\n  مثال: طاح 31 👉 ما يحب الكبير 👉 العب على صغير + وسط\n  ❌ إذا طاح رقم مو من الـ 15، لا تلعب\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً (125 رقم)\n2) بعدها كل لفة كرقم واحد\n3) /status = المربعات اللي ما يحبونها الحالية\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -289,31 +288,33 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number}\n📚 المجموع: {len(history)}"
 
     if is_trigger:
-        d = info["dozen"]
-        name = get_dozen_name(d)
-        color_ar = "⚫ أسود" if info["color"] == "BLACK" else "🔴 أحمر"
-        others = [x for x in [1, 2, 3] if x != d]
-        others_str = " + ".join([f"{get_dozen_name(x)} ({get_dozen_range(x)})" for x in others])
-        msg += f"\n\n✅✅✅✅✅✅✅✅\n<b>✅ {number} موجود في الـ 4 حق مربع {name} - {color_ar} ما يحب يرجع - العب!</b>\n✅✅✅✅✅✅✅✅\n{format_number_with_line(number)}\n"
-        msg += f"• <b>الرقم اللي طاح: {number} - {color_ar} - مربعه {name} ({get_dozen_range(d)})، بس ما يحب يرجع له ❤️</b>\n"
-        msg += f"• طاح {info['total']} مرة، رجع لمربعه {info['return']} مرة فقط ({int(info['ratio']*100)}%)\n"
-        msg += f"• 👉 <b>العب الحين على: {others_str}</b>\n"
-        msg += f"\n⚡ <b>العب الحين على اللفة الجاية - مو {name}</b>"
+        gname = info["group"]
+        hated_str = format_hated(info["hated"])
+        bet_str = format_bet(info["bet"])
+        msg += f"\n\n✅✅✅✅✅✅✅✅\n<b>✅ {number} من مجموعة {gname} - العب!</b>\n✅✅✅✅✅✅✅✅\n{format_number_with_line(number)}\n"
+        msg += f"• <b>الرقم اللي طاح: {number} - مجموعة {gname}</b>\n"
+        msg += f"• 💔 المربع اللي ما يحبونه: <b>{hated_str}</b> ({info['counts'][info['hated'][0]]} مرة فقط)\n"
+        msg += f"• ❤️ المربع اللي يحبونه: <b>{format_bet(info['loved'])}</b>\n"
+        msg += f"• 👉 <b>العب الحين على: {bet_str}</b>\n"
+        msg += f"\n⚡ <b>العب الحين على اللفة الجاية - مو {hated_str}</b>"
     else:
-        msg += f"\n\n❌❌❌❌❌❌❌❌\n<b>❌ {number} مو من الـ 12 - لا تلعب</b>\n❌❌❌❌❌❌❌❌\n{format_number_with_line(number)}\n"
-        msg += f"• <b>الرقم اللي طاح: {number} - مو من الـ 12</b>\n"
+        msg += f"\n\n❌❌❌❌❌❌❌❌\n<b>❌ {number} مو من الـ 15 - لا تلعب</b>\n❌❌❌❌❌❌❌❌\n{format_number_with_line(number)}\n"
+        msg += f"• <b>الرقم اللي طاح: {number} - مو من 1-6 ولا 31-36 ولا 15-21-24</b>\n"
         msg += f"• 👉 <b>لا تلعب، انتظر اللفة الجاية</b>\n"
-        for dozen in [3, 1, 2]:
-            color_ar = "⚫ سوده" if WANTED[dozen][0] == "BLACK" else "🔴 حمرا"
-            lst = " - ".join([str(x[0]) for x in after["groups"][dozen]])
-            msg += f"• {get_dozen_name(dozen)} {color_ar}: {lst}\n"
+        for gname, _nums in GROUPS_DEF:
+            g = after["groups"][gname]
+            msg += f"• {gname}: ما يحب {format_hated(g['hated'])} 👉 العب {format_bet(g['bet'])}\n"
 
-    if before["trigger_list"] != after["trigger_list"]:
-        msg += f"\n\n🔄 <b>البوت انتبه - تغير!</b>\n"
-        for dozen in [3, 1, 2]:
-            color_ar = "⚫ سوده" if WANTED[dozen][0] == "BLACK" else "🔴 حمرا"
-            lst = " - ".join([str(x[0]) for x in after["groups"][dozen]])
-            msg += f"🎯 {get_dozen_name(dozen)} {color_ar}: {lst}\n"
+    # اذا تغير المربع اللي ما يحبونه
+    changed = False
+    for gname, _nums in GROUPS_DEF:
+        if before["groups"][gname]["hated"] != after["groups"][gname]["hated"]:
+            changed = True
+    if changed:
+        msg += f"\n\n🔄 <b>البوت انتبه - تغير المربع اللي ما يحبونه!</b>\n"
+        for gname, _nums in GROUPS_DEF:
+            g = after["groups"][gname]
+            msg += f"🎯 {gname}: ما يحب {format_hated(g['hated'])} 👉 العب {format_bet(g['bet'])}\n"
 
     send(chat_id, msg)
 
