@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V502 (اقوى 5 + عمودين محبوبين + عمود مكروه + الكاسر)."""
+"""Roulette bot — V504 (8 ارقام تحب عمود واحد خلال 125 لفة)."""
 from __future__ import annotations
 
 import hmac
@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V502"
+BOT_VERSION = "V504"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -34,7 +34,7 @@ BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33,
 COL1 = [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34]
 COL2 = [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35]
 COL3 = [3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36]
-WINDOW = 190  # V502 - نحسب من آخر 190 لفة
+WINDOW = 125  # V504 - نحسب من آخر 125 لفة فقط
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -68,99 +68,102 @@ def get_column(n: int) -> int:
     if n in COL1: return 1
     if n in COL2: return 2
     return 3
+def get_column_numbers(c: int):
+    if c == 1: return COL1
+    if c == 2: return COL2
+    return COL3
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
-# ===== V502 - أقوى 5 + عمودين محبوبين + عمود مكروه + الكاسر =====
+# ===== V504 - 8 ارقام تحب عمود واحد خلال 125 =====
 def get_dynamic(history: list[int]):
     recent = history[-WINDOW:] if len(history) > WINDOW else history
     freq = {}
     for n in recent: freq[n] = freq.get(n, 0) + 1
 
-    # آخر ظهور لكل رقم (الأحدث أولاً) عشان نكسر التعادل
-    last_pos = {}
-    for i, n in enumerate(reversed(recent)):
-        if n not in last_pos:
-            last_pos[n] = i
+    # لكل رقم: كم مرة اللفة اللي بعده طاحت على عمود 1 / 2 / 3
+    # trans[n] = {1: عدد, 2: عدد, 3: عدد, 0: عدد, total: عدد}
+    trans = {}
+    for i in range(len(recent) - 1):
+        cur = recent[i]
+        nxt = recent[i + 1]
+        nc = get_column(nxt)
+        if cur not in trans:
+            trans[cur] = {1: 0, 2: 0, 3: 0, 0: 0, "total": 0}
+        trans[cur][nc] += 1
+        trans[cur]["total"] += 1
 
-    # أقوى 5 على كل الطاولة، بدون لون وبدون عمود
-    # نستثني صفر من أقوى 5، لأنه ما له عمود
-    ranked = sorted(
-        [(n, c) for n, c in freq.items() if n != 0],
-        key=lambda x: (-x[1], last_pos.get(x[0], 999))
-    )
-    top5 = [n for n, c in ranked[:5]]
-    top5_with_count = ranked[:5]
+    # لكل عمود هدف، رتب الأرقام حسب حبها لهذا العمود
+    # الحب = كم مرة جاء بعده هذا العمود، ثم النسبة
+    best = None
+    for target in [1, 2, 3]:
+        scored = []
+        for n, d in trans.items():
+            cnt = d[target]
+            total = d["total"]
+            if total == 0:
+                continue
+            ratio = cnt / total if total else 0
+            # لازم الرقم طاح على الأقل مرتين عشان نحسبه
+            if total < 2:
+                continue
+            scored.append((n, cnt, total, ratio, d))
+        # ترتيب: الأكثر حباً لهذا العمود أولاً، ثم النسبة
+        scored.sort(key=lambda x: (-x[1], -x[3], -x[2]))
+        top8 = scored[:8]
+        total_love = sum(x[1] for x in top8)
+        total_all = sum(x[2] for x in top8)
+        avg_ratio = (total_love / total_all) if total_all else 0
+        candidate = {
+            "target": target,
+            "top8": [x[0] for x in top8],
+            "top8_detail": top8,
+            "total_love": total_love,
+            "total_all": total_all,
+            "avg_ratio": avg_ratio,
+        }
+        if best is None or candidate["total_love"] > best["total_love"]:
+            best = candidate
 
-    # توزيع أقوى 5 على الأعمدة
-    col_count = {1: 0, 2: 0, 3: 0}
-    col_nums = {1: [], 2: [], 3: []}
-    for n, c in top5_with_count:
-        cc = get_column(n)
-        if cc == 0:
-            continue
-        col_count[cc] += 1
-        col_nums[cc].append(n)
-
-    # العمود المكروه = أقل عمود في أقوى 5
-    hated_col = min(col_count, key=lambda k: col_count[k])
-    loved_cols = [k for k in [1, 2, 3] if k != hated_col]
-
-    # الرقم الكاسر: إذا العمود المكروه فيه رقم واحد بس
-    breaker = None
-    clean = True
-    if col_count[hated_col] == 1:
-        clean = False
-        breaker = col_nums[hated_col][0]
-    elif col_count[hated_col] == 0:
-        clean = True
-        breaker = None
-
-    # أقوى 4 الحقيقيين بدون الكاسر
-    top4_real = [n for n in top5 if n != breaker] if breaker is not None else list(top5)
+    # إذا ما لقينا 8، خذ اللي موجود
+    if best is None:
+        best = {"target": 1, "top8": [], "top8_detail": [], "total_love": 0, "total_all": 0, "avg_ratio": 0}
 
     return {
         "recent": recent, "freq": freq,
-        "top5": top5, "top5_with_count": top5_with_count,
-        "top4_real": top4_real,
-        "col_count": col_count, "col_nums": col_nums,
-        "loved_cols": loved_cols, "hated_col": hated_col,
-        "breaker": breaker, "clean": clean,
-        # للتوافق مع الكود القديم
-        "black_fav_col": loved_cols[0], "red_fav_col": loved_cols[1],
-        "black_strong": top5, "red_strong": top5,
-        "black_cnt": col_count, "red_cnt": col_count,
+        "trans": trans,
+        "target_col": best["target"],
+        "trigger8": best["top8"],
+        "trigger_detail": best["top8_detail"],
+        "total_love": best["total_love"],
+        "total_all": best["total_all"],
+        "avg_ratio": best["avg_ratio"],
+        # للتوافق
+        "top5": best["top8"],
+        "loved_cols": [best["target"]],
+        "hated_col": best["target"],
+        "breaker": None, "clean": True,
+        "black_strong": best["top8"], "red_strong": best["top8"],
     }
 
 def analyze_all(history: list[int]) -> str:
     if not history: return "❌ لا توجد بيانات كافية."
     d = get_dynamic(history)
-    freq = d["freq"]
-    def fmt(nums): return " - ".join([f"{n}({freq.get(n,0)})" for n in nums])
+    target = d["target_col"]
     lines = [
-        f"🎯 <b>الفكرة - V502 - أقوى 5 + عمودين محبوبين + عمود مكروه + الكاسر:</b>",
+        f"🎯 <b>الفكرة - V504 - 8 ارقام تحب عمود واحد خلال 125:</b>",
         f"📊 نحسب من آخر {len(d['recent'])} لفة فقط",
-        f"\n<b>أقوى 5 أرقام:</b>",
-        f"  {fmt(d['top5'])}",
-        f"\n<b>توزيع أقوى 5 على الأعمدة:</b>",
-        f"• عمود 1 = {d['col_count'][1]} رقم: {' - '.join([str(n) for n in d['col_nums'][1]]) if d['col_nums'][1] else 'ماكو'}",
-        f"• عمود 2 = {d['col_count'][2]} رقم: {' - '.join([str(n) for n in d['col_nums'][2]]) if d['col_nums'][2] else 'ماكو'}",
-        f"• عمود 3 = {d['col_count'][3]} رقم: {' - '.join([str(n) for n in d['col_nums'][3]]) if d['col_nums'][3] else 'ماكو'}",
-        f"\n• 👉 <b>العمودين المحبوبين: عمود {d['loved_cols'][0]} + عمود {d['loved_cols'][1]}</b>",
-        f"• 👉 <b>العمود المكروه: عمود {d['hated_col']}</b>",
+        f"\n<b>العمود المحبوب:</b> عمود {target} = {' - '.join([str(n) for n in get_column_numbers(target)])}",
+        f"\n<b>الـ 8 أرقام اللي تحب عمود {target}:</b>",
     ]
-    if d["clean"]:
-        lines.append(f"\n✅ <b>الفكرة نظيفة، ماكو كاسر</b>")
-        lines.append(f"• العب على أقوى 5 كلهم: {fmt(d['top5'])}")
-    else:
-        lines.append(f"\n⚠️ <b>الرقم الكاسر: {d['breaker']} - انتبه منه!</b>")
-        lines.append(f"• {d['breaker']} هو الوحيد اللي راح على عمود {d['hated_col']} من أقوى 5")
-        lines.append(f"• أقوى 4 الحقيقيين (بدون الكاسر): {fmt([n for n in d['top5'] if n != d['breaker']])}")
+    for n, cnt, total, ratio, det in d["trigger_detail"]:
+        own_col = get_column(n)
+        lines.append(f"• <b>{n}</b> (عمود {own_col}) - طاح {total} مرة، بعده جاء عمود {target} {cnt} مرة ({int(ratio*100)}%) - يحب عمود {target}")
+    lines.append(f"\n📊 مجموع الحب: {d['total_love']} من {d['total_all']} مرة ({int(d['avg_ratio']*100)}%) جاء بعد هذول 8 عمود {target}")
     lines.append(f"\n<b>القاعدة:</b>")
-    lines.append(f"✅ إذا طاح رقم من أقوى 5، العب على أقوى 5")
-    lines.append(f"❌ إذا طاح رقم مو من أقوى 5، لا تلعب")
-    lines.append(f"⚠️ إذا فيه كاسر، انتبه منه، لا تلعب عليه بقوة")
-    lines.append(f"🔄 إذا تغير أقوى 5 أو العمود المكروه، البوت يغير القائمة بنفسه")
+    lines.append(f"✅ إذا طاح واحد من الـ 8، العب على <b>عمود {target} كامل</b>")
+    lines.append(f"❌ إذا طاح رقم مو من الـ 8، لا تلعب")
+    lines.append(f"🔄 إذا تغيرت الـ 8 أو تغير العمود المحبوب، البوت يغيرهم بنفسه")
     return "\n".join(lines)
 
 def parse_numbers(text: str) -> list[int]:
@@ -251,7 +254,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة - أقوى 5 + عمودين محبوبين + عمود مكروه + الكاسر:\n  🎯 نحسب أقوى 5 أرقام من آخر 190 لفة\n  📊 أقوى 5 يحبون عمودين، وعمود واحد مكروه\n  ⚠️ إذا عمود فيه رقم واحد بس من أقوى 5، هذا الرقم هو الكاسر، انتبه منه\n\n  ✅ إذا طاح رقم من أقوى 5، العب على أقوى 5\n  ❌ إذا طاح رقم مو من أقوى 5، لا تلعب\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً (190 رقم)\n2) بعدها كل لفة كرقم واحد\n3) /status = القايمة القوية الحالية\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة - 8 ارقام تحب عمود واحد خلال 125:\n  🎯 ناخذ آخر 125 لفة\n  🔍 لكل رقم نشوف اللفة اللي بعده على أي عمود طاحت\n  ❤️ نلاقي 8 ارقام كلهم يحبون نفس العمود\n  مثال: 5 (عمود 2) يحب 1، 36 (عمود 3) يحب 1، 7 (عمود 1) يحب 1\n  ✅ إذا طاح واحد من الـ 8، العب على العمود اللي يحبونه\n  ❌ إذا طاح رقم مو من الـ 8، لا تلعب\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً (125 رقم)\n2) بعدها كل لفة كرقم واحد\n3) /status = الـ 8 والعمود المحبوب الحالي\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -276,50 +279,32 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     save_user(chat_id, history=history, loss_streak=0, pending_avoid=[])
     after = get_dynamic(history)
 
-    is_strong = number in before["top5"]
-    is_breaker = (before["breaker"] is not None and number == before["breaker"])
+    is_trigger = number in before["trigger8"]
+    target = before["target_col"]
 
-    changed_list = (before["top5"] != after["top5"])
-    changed_hated = (before["hated_col"] != after["hated_col"])
-    changed_breaker = (before["breaker"] != after["breaker"])
+    changed_trigger = (before["trigger8"] != after["trigger8"])
+    changed_target = (before["target_col"] != after["target_col"])
 
     msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number}\n📚 المجموع: {len(history)}"
 
-    if is_strong:
-        nums_txt = " - ".join([str(n) for n in before["top5"]])
-        msg += f"\n\n✅✅✅✅✅✅✅✅\n<b>✅ {number} موجود في أقوى 5 - العب!</b>\n✅✅✅✅✅✅✅✅\n{format_number_with_line(number)}\n"
-        if is_breaker:
-            msg += f"• <b>⚠️ انتبه! {number} هو الرقم الكاسر!</b>\n"
-            msg += f"• <b>هو الوحيد اللي راح على العمود المكروه (عمود {before['hated_col']})</b>\n"
-            msg += f"• 👉 <b>لا تلعب عليه بقوة، العب على أقوى 4 الحقيقيين:</b>\n  {' - '.join([str(n) for n in before['top4_real']])}\n"
-        else:
-            msg += f"• <b>الرقم اللي طاح: {number} - موجود في القوي ✅</b>\n"
-            msg += f"• <b>العمودين المحبوبين: عمود {before['loved_cols'][0]} + عمود {before['loved_cols'][1]}</b>\n"
-            msg += f"• <b>العمود المكروه: عمود {before['hated_col']}</b>\n"
-            if before["breaker"] is not None:
-                msg += f"• ⚠️ <b>الكاسر: {before['breaker']} - انتبه منه</b>\n"
-            msg += f"• 👉 <b>العب على أقوى 5:</b>\n  {nums_txt}\n"
-        msg += f"\n⚡ <b>العب الحين على اللفة الجاية</b>"
+    if is_trigger:
+        col_nums = " - ".join([str(n) for n in get_column_numbers(target)])
+        msg += f"\n\n✅✅✅✅✅✅✅✅\n<b>✅ {number} موجود في الـ 8 اللي يحبون عمود {target} - العب!</b>\n✅✅✅✅✅✅✅✅\n{format_number_with_line(number)}\n"
+        msg += f"• <b>الرقم اللي طاح: {number} - عموده {get_column(number)}، بس يحب عمود {target} ❤️</b>\n"
+        msg += f"• 👉 <b>العب الحين على عمود {target} كامل:</b>\n  {col_nums}\n"
+        msg += f"\n⚡ <b>العب الحين على اللفة الجاية - عمود {target}</b>"
     else:
-        msg += f"\n\n❌❌❌❌❌❌❌❌\n<b>❌ {number} مو موجود في أقوى 5 - لا تلعب</b>\n❌❌❌❌❌❌❌❌\n{format_number_with_line(number)}\n"
-        msg += f"• <b>الرقم اللي طاح: {number} - مو من الأرقام القوية</b>\n"
+        msg += f"\n\n❌❌❌❌❌❌❌❌\n<b>❌ {number} مو من الـ 8 اللي يحبون عمود {target} - لا تلعب</b>\n❌❌❌❌❌❌❌❌\n{format_number_with_line(number)}\n"
+        msg += f"• <b>الرقم اللي طاح: {number} - مو من الـ 8</b>\n"
         msg += f"• 👉 <b>لا تلعب، انتظر اللفة الجاية</b>\n"
-        msg += f"• 🎯 أقوى 5 الحين: {' - '.join([str(n) for n in after['top5']])}\n"
-        if after["breaker"] is not None:
-            msg += f"• ⚠️ الكاسر: {after['breaker']} - انتبه منه\n"
+        msg += f"• 🎯 الـ 8 الحين: {' - '.join([str(n) for n in after['trigger8']])} - يحبون عمود {after['target_col']}\n"
 
-    if changed_list or changed_hated or changed_breaker:
+    if changed_trigger or changed_target:
         msg += f"\n\n🔄 <b>البوت انتبه - تغير!</b>\n"
-        if before["hated_col"] != after["hated_col"]:
-            msg += f"🚫 العمود المكروه كان عمود {before['hated_col']}، الحين عمود {after['hated_col']}\n"
-        if before["breaker"] != after["breaker"]:
-            if after["breaker"] is None:
-                msg += f"✅ الكاسر راح، الحين الفكرة نظيفة، ماكو كاسر\n"
-            else:
-                msg += f"⚠️ الكاسر الجديد: {after['breaker']} - انتبه منه! (كان {before['breaker']})\n"
-        msg += f"🎯 أقوى 5 الجدد: {' - '.join([str(n) for n in after['top5']])}\n"
-        msg += f"👍 العمودين المحبوبين الجدد: عمود {after['loved_cols'][0]} + عمود {after['loved_cols'][1]}\n"
-        msg += f"🚫 العمود المكروه الجديد: عمود {after['hated_col']}\n"
+        if before["target_col"] != after["target_col"]:
+            msg += f"❤️ العمود المحبوب كان عمود {before['target_col']}، الحين عمود {after['target_col']}\n"
+        msg += f"🎯 الـ 8 الجدد: {' - '.join([str(n) for n in after['trigger8']])}\n"
+        msg += f"❤️ يحبون عمود {after['target_col']}\n"
 
     send(chat_id, msg)
 
