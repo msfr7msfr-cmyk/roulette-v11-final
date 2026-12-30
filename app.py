@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V509 (5 سوده تحب اسود + 5 حمرا تحب احمر - كل لون يحب نفسه - خلال 125)."""
+"""Roulette bot — V510 (8 سوده في العمود 2 - اذا طاح واحد منهم العب عمود 2 اسود)."""
 from __future__ import annotations
 
 import hmac
@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V509"
+BOT_VERSION = "V510"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -34,7 +34,7 @@ BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33,
 COL1 = [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34]
 COL2 = [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35]
 COL3 = [3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36]
-WINDOW = 125  # V509 - نحسب من آخر 125 لفة فقط
+WINDOW = 125  # V510 - نحسب من آخر 125 لفة فقط
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -79,91 +79,69 @@ def get_column_numbers(c: int):
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
-# ===== V509 =====
-# 5 سوده تحب اسود = بعدها يجي اسود اكثر شي -> العب اسود
-# 5 حمرا تحب احمر = بعدها يجي احمر اكثر شي -> العب احمر
+# ===== V510 =====
+# العمود 2 = 2 - 5 - 8 - 11 - 14 - 17 - 20 - 23 - 26 - 29 - 32 - 35
+# السوده في العمود 2 = 8 ارقام فقط
+BLACK_COL2 = [2, 8, 11, 17, 20, 26, 29, 35]
+BLACK_COL2_SET = set(BLACK_COL2)
 
 def get_dynamic(history: list[int]):
     recent = history[-WINDOW:] if len(history) > WINDOW else history
     freq = {}
     for n in recent: freq[n] = freq.get(n, 0) + 1
 
-    # لكل رقم: بعده وش جا؟ اسود كم مرة، احمر كم مرة
-    nxt_stats = {}
-    for i in range(len(recent) - 1):
-        cur = recent[i]
-        nxt = recent[i + 1]
-        if cur == 0:
-            continue
-        if cur not in nxt_stats:
-            nxt_stats[cur] = {"B": 0, "R": 0, "Z": 0, "total": 0}
-        nxt_stats[cur]["total"] += 1
-        if nxt in BLACK_NUMBERS:
-            nxt_stats[cur]["B"] += 1
-        elif nxt in RED_NUMBERS:
-            nxt_stats[cur]["R"] += 1
-        else:
-            nxt_stats[cur]["Z"] += 1
-
-    # سوده: نسبة حب الاسود = B / total
-    black_scored = []
-    for n in sorted(BLACK_NUMBERS):
-        s = nxt_stats.get(n, {"B": 0, "R": 0, "Z": 0, "total": 0})
-        total = s["total"]; b = s["B"]; r = s["R"]
-        ratio = (b / total) if total > 0 else 0.0
-        black_scored.append((n, b, r, total, ratio))
-    # اكثر حب للاسود اولاً، ثم اكثر تكراراً
-    black_scored.sort(key=lambda x: (-x[4], -x[3], x[0]))
-    black_top5 = black_scored[:5]
-
-    # حمرا: نسبة حب الاحمر = R / total
-    red_scored = []
-    for n in sorted(RED_NUMBERS):
-        s = nxt_stats.get(n, {"B": 0, "R": 0, "Z": 0, "total": 0})
-        total = s["total"]; b = s["B"]; r = s["R"]
-        ratio = (r / total) if total > 0 else 0.0
-        red_scored.append((n, b, r, total, ratio))
-    # اكثر حب للاحمر اولاً، ثم اكثر تكراراً
-    red_scored.sort(key=lambda x: (-x[4], -x[3], x[0]))
-    red_top5 = red_scored[:5]
+    # لكل واحد من الـ 8: كم مرة طاح، وكم مرة بعده جا عمود 2 اسود
+    stats = {}
+    total_fall = 0
+    total_back = 0
+    for n in BLACK_COL2:
+        tot = 0
+        back = 0
+        for i in range(len(recent) - 1):
+            if recent[i] == n:
+                tot += 1
+                nxt = recent[i + 1]
+                # يرجع نفس العمود 2 + اسود
+                if nxt in BLACK_COL2_SET:
+                    back += 1
+        stats[n] = {"total": tot, "back": back, "pct": (back / tot * 100) if tot > 0 else 0.0}
+        total_fall += tot
+        total_back += back
 
     triggers = {}
-    for n, b, r, total, ratio in black_top5:
-        triggers[n] = {"type": "BLACK_LOVE_BLACK", "group": "سوده تحب اسود", "B": b, "R": r, "total": total, "ratio": ratio, "bet": "BLACK", "bet_ar": "⚫ أسود"}
-    for n, b, r, total, ratio in red_top5:
-        triggers[n] = {"type": "RED_LOVE_RED", "group": "حمرا تحب احمر", "B": b, "R": r, "total": total, "ratio": ratio, "bet": "RED", "bet_ar": "🔴 أحمر"}
+    for n in BLACK_COL2:
+        triggers[n] = {"type": "BLACK_COL2", "group": "سوده عمود 2", "total": stats[n]["total"], "back": stats[n]["back"], "pct": stats[n]["pct"], "bet": "BLACK_COL2"}
 
     return {
         "recent": recent, "freq": freq, "trans": {},
-        "black_top5": black_top5, "red_top5": red_top5,
-        "groups": {"BLACK": black_top5, "RED": red_top5},
+        "black_col2": BLACK_COL2, "stats": stats,
+        "total_fall": total_fall, "total_back": total_back,
+        "total_pct": (total_back / total_fall * 100) if total_fall > 0 else 0.0,
+        "groups": {"BLACK_COL2": BLACK_COL2},
         "triggers": triggers,
-        "trigger_list": list(triggers.keys()),
-        "top5": list(triggers.keys()),
+        "trigger_list": BLACK_COL2,
+        "top5": BLACK_COL2,
         "loved_cols": [], "hated_col": None,
         "breaker": None, "clean": True,
-        "black_strong": list(triggers.keys()), "red_strong": list(triggers.keys()),
+        "black_strong": BLACK_COL2, "red_strong": BLACK_COL2,
     }
 
 def analyze_all(history: list[int]) -> str:
     if not history: return "❌ لا توجد بيانات كافية."
     d = get_dynamic(history)
     lines = [
-        f"🎯 <b>الفكرة - V509 - كل لون يحب نفسه - خلال 125:</b>",
+        f"🎯 <b>الفكرة - V510 - 8 سوده في العمود 2 - خلال 125:</b>",
         f"📊 نحسب من آخر {len(d['recent'])} لفة فقط",
+        f"\n<b>الـ 8 السوده في العمود 2:</b>",
+        f"<b>2 - 8 - 11 - 17 - 20 - 26 - 29 - 35</b>",
     ]
-    lines.append(f"\n<b>5 سوده تحب نفس لونها (تحب أسود) 👉 العب أسود:</b>")
-    for n, b, r, total, ratio in d["black_top5"]:
-        lines.append(f"• <b>{n}</b> ⚫ أسود - طاح {total} مرة، بعده أسود {b} مرة، أحمر {r} مرة ({int(ratio*100)}% أسود) - يحب أسود")
-    lines.append(f"\n<b>5 حمرا تحب نفس لونها (تحب أحمر) 👉 العب أحمر:</b>")
-    for n, b, r, total, ratio in d["red_top5"]:
-        lines.append(f"• <b>{n}</b> 🔴 أحمر - طاح {total} مرة، بعده أحمر {r} مرة، أسود {b} مرة ({int(ratio*100)}% أحمر) - تحب أحمر")
-    lines.append(f"\n<b>المجموع: 10 ارقام (5 + 5)</b>")
+    for n in BLACK_COL2:
+        s = d["stats"][n]
+        lines.append(f"• <b>{n}</b> ⚫ أسود عمود 2 - طاح {s['total']} مرة، بعده رجع عمود 2 أسود {s['back']} مرة ({s['pct']:.1f}%)")
+    lines.append(f"\n<b>المجموع:</b> طاحوا {d['total_fall']} مرة، رجعوا عمود 2 أسود {d['total_back']} مرة ({d['total_pct']:.1f}%)")
     lines.append(f"\n<b>القاعدة:</b>")
-    lines.append(f"✅ طاح واحد من الـ 5 السوده 👉 العب على <b>⚫ أسود</b>")
-    lines.append(f"✅ طاح واحد من الـ 5 الحمرا 👉 العب على <b>🔴 أحمر</b>")
-    lines.append(f"❌ إذا طاح رقم مو من الـ 10، لا تلعب")
-    lines.append(f"🔄 إذا تغيرت الـ 5، البوت يغيرهم بنفسه")
+    lines.append(f"✅ طاح واحد من الـ 8 (2 - 8 - 11 - 17 - 20 - 26 - 29 - 35) 👉 العب على <b>عمود 2 أسود: 2 - 8 - 11 - 17 - 20 - 26 - 29 - 35</b>")
+    lines.append(f"❌ إذا طاح رقم مو من الـ 8، لا تلعب")
     return "\n".join(lines)
 
 def parse_numbers(text: str) -> list[int]:
@@ -254,7 +232,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة - كل لون يحب نفسه - خلال 125:\n  🎯 5 سوده تحب أسود 👉 العب أسود\n  🎯 5 حمرا تحب أحمر 👉 العب أحمر\n  🔍 البوت يحسب بعد كل رقم وش يجي بعده، ويطلع الـ 5 + 5\n  ✅ إذا طاح واحد من الـ 10، العب على نفس لونه\n  ❌ إذا طاح رقم مو من الـ 10، لا تلعب\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً (125 رقم)\n2) بعدها كل لفة كرقم واحد\n3) /status = الـ 10 الحالية\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة - 8 سوده في العمود 2:\n  🎯 الـ 8: 2 - 8 - 11 - 17 - 20 - 26 - 29 - 35\n  🔍 إذا طاح واحد من الـ 8، العب على نفس العمود 2 أسود\n  ✅ العب على: <b>2 - 8 - 11 - 17 - 20 - 26 - 29 - 35</b>\n  ❌ إذا طاح رقم مو من الـ 8، لا تلعب\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً (125 رقم)\n2) بعدها كل لفة كرقم واحد\n3) /status = نسبة كل رقم من الـ 8\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -284,32 +262,16 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number}\n📚 المجموع: {len(history)}"
 
     if is_trigger:
-        gname = info["group"]
-        bet_ar = info["bet_ar"]
-        msg += f"\n\n✅✅✅✅✅✅✅✅\n<b>✅ {number} من الـ 5 {gname} - العب {bet_ar}!</b>\n✅✅✅✅✅✅✅✅\n{format_number_with_line(number)}\n"
-        if info["bet"] == "BLACK":
-            msg += f"• <b>الرقم اللي طاح: {number} - {gname}</b>\n"
-            msg += f"• طاح {info['total']} مرة، بعده أسود {info['B']} مرة، أحمر {info['R']} مرة ({int(info['ratio']*100)}% أسود)\n"
-        else:
-            msg += f"• <b>الرقم اللي طاح: {number} - {gname}</b>\n"
-            msg += f"• طاح {info['total']} مرة، بعده أحمر {info['R']} مرة، أسود {info['B']} مرة ({int(info['ratio']*100)}% أحمر)\n"
-        msg += f"• 👉 <b>العب الحين على: {bet_ar}</b>\n"
-        msg += f"\n⚡ <b>العب الحين على اللفة الجاية - {bet_ar}</b>"
+        bet_str = " - ".join([str(x) for x in BLACK_COL2])
+        msg += f"\n\n✅✅✅✅✅✅✅✅\n<b>✅ {number} من الـ 8 السوده في العمود 2 - العب!</b>\n✅✅✅✅✅✅✅✅\n{format_number_with_line(number)}\n"
+        msg += f"• <b>الرقم اللي طاح: {number} - أسود عمود 2</b>\n"
+        msg += f"• {number} طاح {info['total']} مرة، بعده رجع عمود 2 أسود {info['back']} مرة ({info['pct']:.1f}%)\n"
+        msg += f"• 👉 <b>العب الحين على عمود 2 أسود: {bet_str}</b>\n"
+        msg += f"\n⚡ <b>العب الحين على اللفة الجاية - {bet_str}</b>"
     else:
-        msg += f"\n\n❌❌❌❌❌❌❌❌\n<b>❌ {number} مو من الـ 10 - لا تلعب</b>\n❌❌❌❌❌❌❌❌\n{format_number_with_line(number)}\n"
-        msg += f"• <b>الرقم اللي طاح: {number} - مو من الـ 10</b>\n"
+        msg += f"\n\n❌❌❌❌❌❌❌❌\n<b>❌ {number} مو من الـ 8 - لا تلعب</b>\n❌❌❌❌❌❌❌❌\n{format_number_with_line(number)}\n"
+        msg += f"• <b>الرقم اللي طاح: {number} - مو من 2 - 8 - 11 - 17 - 20 - 26 - 29 - 35</b>\n"
         msg += f"• 👉 <b>لا تلعب، انتظر اللفة الجاية</b>\n"
-        b_str = " - ".join([str(x[0]) for x in after["black_top5"]])
-        r_str = " - ".join([str(x[0]) for x in after["red_top5"]])
-        msg += f"• 5 سوده تحب أسود: {b_str} 👉 العب أسود\n"
-        msg += f"• 5 حمرا تحب أحمر: {r_str} 👉 العب أحمر\n"
-
-    if before["trigger_list"] != after["trigger_list"]:
-        msg += f"\n\n🔄 <b>البوت انتبه - تغير!</b>\n"
-        b_str = " - ".join([str(x[0]) for x in after["black_top5"]])
-        r_str = " - ".join([str(x[0]) for x in after["red_top5"]])
-        msg += f"🎯 5 سوده: {b_str} 👉 أسود\n"
-        msg += f"🎯 5 حمرا: {r_str} 👉 أحمر\n"
 
     send(chat_id, msg)
 
