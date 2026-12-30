@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V512 (2 مرات نفس اللون + 0 معاكس - اذا راح معاكس ينمسح - خلال 125)."""
+"""Roulette bot — V513 (راح على لون واحد بس مرتين + اللون الثاني 0 - خلال 125)."""
 from __future__ import annotations
 
 import hmac
@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V512"
+BOT_VERSION = "V513"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -34,8 +34,8 @@ BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33,
 COL1 = [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34]
 COL2 = [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35]
 COL3 = [3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36]
-WINDOW = 125  # V512 - نحسب من آخر 125 لفة فقط
-NEED_SAME = 2  # لازم 2 مرات نفس اللون
+WINDOW = 125  # V513 - نحسب من آخر 125 لفة فقط
+NEED = 2  # لازم مرتين على لون واحد
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -80,10 +80,13 @@ def get_column_numbers(c: int):
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
-# ===== V512 =====
-# لكل رقم: same = كم مرة بعده جا نفس لونه، opp = كم مرة بعده جا اللون المعاكس
-# اذا opp > 0 -> ينمسح فورا
-# اذا same >= 2 و opp == 0 -> معتمد، العب على لونه
+# ===== V513 =====
+# لكل رقم نحسب: same = كم مرة بعده جا نفس لونه، opp = كم مرة بعده جا المعاكس
+# معتمد اذا:
+#  (same >= 2 و opp == 0) -> العب على لونه
+#  او (opp >= 2 و same == 0) -> العب على المعاكس
+# اذا same > 0 و opp > 0 -> راح على اللونين -> ينمسح فورا
+# صفر ما يحسب
 
 def get_dynamic(history: list[int]):
     recent = history[-WINDOW:] if len(history) > WINDOW else history
@@ -107,24 +110,29 @@ def get_dynamic(history: list[int]):
                     zero += 1
         stats[n] = {"own": own, "same": same, "opp": opp, "zero": zero, "total": total}
 
-    # المعتمدين: same >= 2 و opp == 0
     qualified = []
-    waiting = []  # 1 نفس اللون و 0 معاكس - قريب يصير معتمد
-    deleted = []  # راح معاكس - انمسح
+    waiting = []  # راح على لون واحد مرة وحدة بس + اللون الثاني 0 - قريب
+    deleted = []  # راح على اللونين - انمسح
     for n in range(1, 37):
         s = stats[n]
-        if s["opp"] > 0:
+        if s["same"] > 0 and s["opp"] > 0:
             deleted.append(n)
-        elif s["same"] >= NEED_SAME:
+        elif (s["same"] >= NEED and s["opp"] == 0) or (s["opp"] >= NEED and s["same"] == 0):
             qualified.append(n)
-        elif s["same"] > 0:
+        elif (s["same"] == 1 and s["opp"] == 0) or (s["opp"] == 1 and s["same"] == 0):
             waiting.append(n)
 
     triggers = {}
     for n in qualified:
         s = stats[n]
-        bet = s["own"]
-        triggers[n] = {"type": "SAME_2_NO_OPP", "group": "2 نفس اللون + 0 معاكس", "same": s["same"], "opp": s["opp"], "zero": s["zero"], "total": s["total"], "bet": bet, "bet_ar": get_color_ar(bet)}
+        # اذا راح على لونه، العب لونه، واذا راح على المعاكس، العب المعاكس
+        if s["same"] >= NEED and s["opp"] == 0:
+            bet = s["own"]
+            kind = "على لونه"
+        else:
+            bet = "RED" if s["own"] == "BLACK" else "BLACK"
+            kind = "على المعاكس"
+        triggers[n] = {"type": "PURE_COLOR", "group": kind, "same": s["same"], "opp": s["opp"], "zero": s["zero"], "total": s["total"], "bet": bet, "bet_ar": get_color_ar(bet), "kind": kind}
 
     return {
         "recent": recent, "freq": freq, "trans": {},
@@ -143,34 +151,35 @@ def analyze_all(history: list[int]) -> str:
     if not history: return "❌ لا توجد بيانات كافية."
     d = get_dynamic(history)
     lines = [
-        f"🎯 <b>الفكرة - V512 - 2 نفس اللون + 0 معاكس - خلال 125:</b>",
+        f"🎯 <b>الفكرة - V513 - راح على لون واحد بس مرتين + الثاني 0 - خلال 125:</b>",
         f"📊 نحسب من آخر {len(d['recent'])} لفة فقط",
-        f"📏 الشرط: نفس اللون {NEED_SAME} مرات، ومعاكس 0 مرة",
+        f"📏 الشرط: مرتين على لون واحد، ولا مرة على اللون الثاني",
     ]
     if d["qualified"]:
         q_str = " - ".join([str(x) for x in d["qualified"]])
         lines.append(f"\n<b>✅ الأرقام المعتمدة ({len(d['qualified'])}): {q_str}</b>")
         for n in d["qualified"]:
             s = d["stats"][n]
-            lines.append(f"• <b>{n}</b> {get_color_ar(s['own'])} - طاح {s['total']} مرة، بعده نفس اللون {s['same']} مرات، معاكس {s['opp']} مرة 👉 العب {get_color_ar(s['own'])}")
+            t = d["triggers"][n]
+            lines.append(f"• <b>{n}</b> {get_color_ar(s['own'])} - طاح {s['total']} مرة، بعده أحمر {s['same'] if s['own']=='RED' else s['opp']}، أسود {s['same'] if s['own']=='BLACK' else s['opp']} 👉 العب {t['bet_ar']} ({t['kind']})")
     else:
         lines.append(f"\n<b>✅ الأرقام المعتمدة: ولا رقم</b>")
-        lines.append(f"ما في رقم وصل 2 نفس اللون بدون معاكس في آخر 125")
 
     if d["waiting"]:
-        lines.append(f"\n<b>⏳ قريب يصير معتمد (نفس اللون 1 + معاكس 0):</b>")
+        lines.append(f"\n<b>⏳ قريب (راح على لون واحد مرة وحدة + الثاني 0):</b>")
         for n in d["waiting"]:
             s = d["stats"][n]
-            lines.append(f"• <b>{n}</b> {get_color_ar(s['own'])} - نفس اللون {s['same']} / {NEED_SAME}، معاكس {s['opp']} - ناقصه {NEED_SAME - s['same']} مرة")
+            go_color = s["own"] if s["same"] == 1 else ("RED" if s["own"] == "BLACK" else "BLACK")
+            lines.append(f"• <b>{n}</b> {get_color_ar(s['own'])} - راح {get_color_ar(go_color)} 1 مرة، الثاني 0 - ناقصه مرة")
 
-    lines.append(f"\n<b>🗑️ انمسح (راح معاكس مرة وحدة على الأقل): {len(d['deleted'])} رقم</b>")
+    lines.append(f"\n<b>🗑️ انمسح (راح على اللونين): {len(d['deleted'])} رقم</b>")
     if d["deleted"]:
         lines.append(" - ".join([str(x) for x in d["deleted"]]))
 
     lines.append(f"\n<b>القاعدة:</b>")
-    lines.append(f"✅ طاح رقم معتمد 👉 العب على <b>نفس لونه</b>")
-    lines.append(f"❌ طاح رقم انمسح أو مو معتمد 👉 لا تلعب")
-    lines.append(f"🔄 إذا رقم معتمد راح معاكس، ينمسح فوراً من القائمة")
+    lines.append(f"✅ طاح رقم معتمد 👉 العب على <b>اللون اللي راح عليه مرتين</b>")
+    lines.append(f"❌ طاح رقم راح على اللونين 👉 انمسح، لا تلعب")
+    lines.append(f"🔄 إذا رقم معتمد راح على اللون الثاني، ينمسح فوراً")
     return "\n".join(lines)
 
 def parse_numbers(text: str) -> list[int]:
@@ -261,7 +270,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة - 2 نفس اللون + 0 معاكس - خلال 125:\n  🎯 كل رقم يروح على لونه 2 مرات، ولا مرة على المعاكس\n  🗑️ إذا راح معاكس مرة وحدة، ينمسح فوراً\n  ✅ إذا طاح رقم معتمد، العب على نفس لونه\n  ❌ إذا طاح رقم مو معتمد، لا تلعب\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً (125 رقم)\n2) بعدها كل لفة كرقم واحد\n3) /status = المعتمدين + القريبين + المنمسحين\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة - راح على لون واحد بس مرتين + الثاني 0 - خلال 125:\n  🎯 أحمر راح أحمر مرتين + أسود 0 👉 العب أحمر\n  🎯 أحمر راح أسود مرتين + أحمر 0 👉 العب أسود\n  🎯 أسود راح أسود مرتين + أحمر 0 👉 العب أسود\n  🎯 أسود راح أحمر مرتين + أسود 0 👉 العب أحمر\n  🗑️ إذا راح على اللونين، ينمسح فوراً\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً (125 رقم)\n2) بعدها كل لفة كرقم واحد\n3) /status = المعتمدين + القريبين + المنمسحين\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -292,18 +301,18 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
 
     if is_trigger:
         bet_ar = info["bet_ar"]
-        msg += f"\n\n✅✅✅✅✅✅✅✅\n<b>✅ {number} معتمد - 2 نفس اللون + 0 معاكس - العب {bet_ar}!</b>\n✅✅✅✅✅✅✅✅\n{format_number_with_line(number)}\n"
+        msg += f"\n\n✅✅✅✅✅✅✅✅\n<b>✅ {number} معتمد - راح على لون واحد بس - العب {bet_ar}!</b>\n✅✅✅✅✅✅✅✅\n{format_number_with_line(number)}\n"
         msg += f"• <b>الرقم اللي طاح: {number} - {get_color_ar(get_color(number))}</b>\n"
-        msg += f"• طاح {info['total']} مرة، بعده نفس اللون {info['same']} مرات، معاكس {info['opp']} مرة\n"
-        msg += f"• 👉 <b>العب الحين على: {bet_ar}</b>\n"
+        msg += f"• طاح {info['total']} مرة، بعده نفس اللون {info['same']}، معاكس {info['opp']}\n"
+        msg += f"• 👉 <b>العب الحين على: {bet_ar} ({info['kind']})</b>\n"
         msg += f"\n⚡ <b>العب الحين على اللفة الجاية - {bet_ar}</b>"
     else:
         s = before["stats"].get(number, {"same": 0, "opp": 0})
         msg += f"\n\n❌❌❌❌❌❌❌❌\n<b>❌ {number} مو معتمد - لا تلعب</b>\n❌❌❌❌❌❌❌❌\n{format_number_with_line(number)}\n"
-        if s["opp"] > 0:
-            msg += f"• <b>الرقم اللي طاح: {number} - انمسح، راح معاكس {s['opp']} مرة</b>\n"
+        if s["same"] > 0 and s["opp"] > 0:
+            msg += f"• <b>الرقم اللي طاح: {number} - انمسح، راح على اللونين (نفسه {s['same']} + معاكس {s['opp']})</b>\n"
         else:
-            msg += f"• <b>الرقم اللي طاح: {number} - نفس اللون {s['same']} / {NEED_SAME}، معاكس 0 - لسه مو معتمد</b>\n"
+            msg += f"• <b>الرقم اللي طاح: {number} - لسه مو معتمد (نفسه {s['same']} + معاكس {s['opp']})</b>\n"
         msg += f"• 👉 <b>لا تلعب، انتظر اللفة الجاية</b>\n"
         if after["qualified"]:
             q_str = " - ".join([str(x) for x in after["qualified"]])
