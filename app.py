@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V511 (3 مرات نفس اللون + 0 معاكس - اذا راح معاكس ينمسح - خلال 125)."""
+"""Roulette bot — V512 (2 مرات نفس اللون + 0 معاكس - اذا راح معاكس ينمسح - خلال 125)."""
 from __future__ import annotations
 
 import hmac
@@ -17,7 +17,7 @@ from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V511"
+BOT_VERSION = "V512"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -34,8 +34,8 @@ BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33,
 COL1 = [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34]
 COL2 = [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35]
 COL3 = [3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36]
-WINDOW = 125  # V511 - نحسب من آخر 125 لفة فقط
-NEED_SAME = 3  # لازم 3 مرات نفس اللون
+WINDOW = 125  # V512 - نحسب من آخر 125 لفة فقط
+NEED_SAME = 2  # لازم 2 مرات نفس اللون
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -80,10 +80,10 @@ def get_column_numbers(c: int):
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
-# ===== V511 =====
+# ===== V512 =====
 # لكل رقم: same = كم مرة بعده جا نفس لونه، opp = كم مرة بعده جا اللون المعاكس
 # اذا opp > 0 -> ينمسح فورا
-# اذا same >= 3 و opp == 0 -> معتمد، العب على لونه
+# اذا same >= 2 و opp == 0 -> معتمد، العب على لونه
 
 def get_dynamic(history: list[int]):
     recent = history[-WINDOW:] if len(history) > WINDOW else history
@@ -107,9 +107,9 @@ def get_dynamic(history: list[int]):
                     zero += 1
         stats[n] = {"own": own, "same": same, "opp": opp, "zero": zero, "total": total}
 
-    # المعتمدين: same >= 3 و opp == 0
+    # المعتمدين: same >= 2 و opp == 0
     qualified = []
-    waiting = []  # 1 او 2 نفس اللون و 0 معاكس - قريب يصير معتمد
+    waiting = []  # 1 نفس اللون و 0 معاكس - قريب يصير معتمد
     deleted = []  # راح معاكس - انمسح
     for n in range(1, 37):
         s = stats[n]
@@ -124,7 +124,7 @@ def get_dynamic(history: list[int]):
     for n in qualified:
         s = stats[n]
         bet = s["own"]
-        triggers[n] = {"type": "SAME_3_NO_OPP", "group": "3 نفس اللون + 0 معاكس", "same": s["same"], "opp": s["opp"], "zero": s["zero"], "total": s["total"], "bet": bet, "bet_ar": get_color_ar(bet)}
+        triggers[n] = {"type": "SAME_2_NO_OPP", "group": "2 نفس اللون + 0 معاكس", "same": s["same"], "opp": s["opp"], "zero": s["zero"], "total": s["total"], "bet": bet, "bet_ar": get_color_ar(bet)}
 
     return {
         "recent": recent, "freq": freq, "trans": {},
@@ -143,7 +143,7 @@ def analyze_all(history: list[int]) -> str:
     if not history: return "❌ لا توجد بيانات كافية."
     d = get_dynamic(history)
     lines = [
-        f"🎯 <b>الفكرة - V511 - 3 نفس اللون + 0 معاكس - خلال 125:</b>",
+        f"🎯 <b>الفكرة - V512 - 2 نفس اللون + 0 معاكس - خلال 125:</b>",
         f"📊 نحسب من آخر {len(d['recent'])} لفة فقط",
         f"📏 الشرط: نفس اللون {NEED_SAME} مرات، ومعاكس 0 مرة",
     ]
@@ -155,10 +155,10 @@ def analyze_all(history: list[int]) -> str:
             lines.append(f"• <b>{n}</b> {get_color_ar(s['own'])} - طاح {s['total']} مرة، بعده نفس اللون {s['same']} مرات، معاكس {s['opp']} مرة 👉 العب {get_color_ar(s['own'])}")
     else:
         lines.append(f"\n<b>✅ الأرقام المعتمدة: ولا رقم</b>")
-        lines.append(f"ما في رقم وصل 3 نفس اللون بدون معاكس في آخر 125")
+        lines.append(f"ما في رقم وصل 2 نفس اللون بدون معاكس في آخر 125")
 
     if d["waiting"]:
-        lines.append(f"\n<b>⏳ قريب يصير معتمد (نفس اللون 1-2 + معاكس 0):</b>")
+        lines.append(f"\n<b>⏳ قريب يصير معتمد (نفس اللون 1 + معاكس 0):</b>")
         for n in d["waiting"]:
             s = d["stats"][n]
             lines.append(f"• <b>{n}</b> {get_color_ar(s['own'])} - نفس اللون {s['same']} / {NEED_SAME}، معاكس {s['opp']} - ناقصه {NEED_SAME - s['same']} مرة")
@@ -261,7 +261,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة - 3 نفس اللون + 0 معاكس - خلال 125:\n  🎯 كل رقم يروح على لونه 3 مرات، ولا مرة على المعاكس\n  🗑️ إذا راح معاكس مرة وحدة، ينمسح فوراً\n  ✅ إذا طاح رقم معتمد، العب على نفس لونه\n  ❌ إذا طاح رقم مو معتمد، لا تلعب\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً (125 رقم)\n2) بعدها كل لفة كرقم واحد\n3) /status = المعتمدين + القريبين + المنمسحين\n\n/start /status /help")
+    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n• الفكرة - 2 نفس اللون + 0 معاكس - خلال 125:\n  🎯 كل رقم يروح على لونه 2 مرات، ولا مرة على المعاكس\n  🗑️ إذا راح معاكس مرة وحدة، ينمسح فوراً\n  ✅ إذا طاح رقم معتمد، العب على نفس لونه\n  ❌ إذا طاح رقم مو معتمد، لا تلعب\n\n<b>الألوان 🎨:</b>\n🔴 أحمر - ⚫ أسود - 🟢 صفر\n\n<b>العلامة الخضرا 🟢:</b>\nاذا طلعت علامة خضرا، ارسل الرقم مع x\nمثال: 28x\n\n<b>الاستخدام:</b>\n1) أرسل السجل كاملاً (125 رقم)\n2) بعدها كل لفة كرقم واحد\n3) /status = المعتمدين + القريبين + المنمسحين\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -292,7 +292,7 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
 
     if is_trigger:
         bet_ar = info["bet_ar"]
-        msg += f"\n\n✅✅✅✅✅✅✅✅\n<b>✅ {number} معتمد - 3 نفس اللون + 0 معاكس - العب {bet_ar}!</b>\n✅✅✅✅✅✅✅✅\n{format_number_with_line(number)}\n"
+        msg += f"\n\n✅✅✅✅✅✅✅✅\n<b>✅ {number} معتمد - 2 نفس اللون + 0 معاكس - العب {bet_ar}!</b>\n✅✅✅✅✅✅✅✅\n{format_number_with_line(number)}\n"
         msg += f"• <b>الرقم اللي طاح: {number} - {get_color_ar(get_color(number))}</b>\n"
         msg += f"• طاح {info['total']} مرة، بعده نفس اللون {info['same']} مرات، معاكس {info['opp']} مرة\n"
         msg += f"• 👉 <b>العب الحين على: {bet_ar}</b>\n"
@@ -309,7 +309,6 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
             q_str = " - ".join([str(x) for x in after["qualified"]])
             msg += f"• المعتمدين الحين: {q_str}\n"
 
-    # تنبيه اذا رقم انمسح الحين او صار معتمد الحين
     if before["trigger_list"] != after["trigger_list"]:
         msg += f"\n\n🔄 <b>البوت انتبه - تغير!</b>\n"
         if after["qualified"]:
