@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V521 (كل اخوان بروحه)."""
+"""Roulette bot — V522 (اخوان 77 - 88 - 99)."""
 from __future__ import annotations
 import hmac, html, json, logging, os, re, secrets, sqlite3, time, unicodedata
 from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V521"
+BOT_VERSION = "V522"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -25,21 +25,24 @@ COL2 = [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35]
 COL3 = [3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36]
 NEED = 10
 
-BROTHER_1 = [25, 28, 31, 34]
-BROTHER_2 = [3, 6, 9, 12]
-BROTHERS = BROTHER_1 + BROTHER_2
+BROTHER_77 = [14, 17, 20, 23]
+BROTHER_88 = [25, 28, 31, 34]
+BROTHER_99 = [27, 30, 33, 36]
+BROTHERS = BROTHER_77 + BROTHER_88 + BROTHER_99
+BROTHER_77_SET = set(BROTHER_77)
+BROTHER_88_SET = set(BROTHER_88)
+BROTHER_99_SET = set(BROTHER_99)
 BROTHERS_SET = set(BROTHERS)
-BROTHER_1_SET = set(BROTHER_1)
-BROTHER_2_SET = set(BROTHER_2)
+BROTHER_NAMES = {77: BROTHER_77, 88: BROTHER_88, 99: BROTHER_99}
+BROTHER_SETS = {77: BROTHER_77_SET, 88: BROTHER_88_SET, 99: BROTHER_99_SET}
 
 ENEMIES = {
     1: [1, 4, 7, 10],
     2: [13, 16, 19, 22],
     3: [2, 5, 8, 11],
-    4: [14, 17, 20, 23],
-    5: [26, 29, 32, 35],
-    6: [15, 18, 21, 24],
-    7: [27, 30, 33, 36],
+    4: [26, 29, 32, 35],
+    5: [15, 18, 21, 24],
+    6: [3, 6, 9, 12],
 }
 ENEMIES_SET = {k: set(v) for k, v in ENEMIES.items()}
 
@@ -73,25 +76,24 @@ def get_dozen_range(d: int) -> str:
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 def get_group_name(n: int) -> str:
-    if n in BROTHER_1: return "اخوان 1"
-    if n in BROTHER_2: return "اخوان 2"
+    if n in BROTHER_77_SET: return "اخوان 77"
+    if n in BROTHER_88_SET: return "اخوان 88"
+    if n in BROTHER_99_SET: return "اخوان 99"
     for k, v in ENEMIES.items():
         if n in v: return f"عدو {k}"
     return "صفر"
 
-# V521: كل اخوان بروحه
-# streaks[k] = (ضد اخوان 1, ضد اخوان 2)
-# طاح وخرج ولم يذهب لاخوان 1 = +1 لعداد 1 فقط، والعكس
+# V522: كل اخوان بروحه - 77 و 88 و 99
+# streaks[k] = {77: x, 88: y, 99: z}
 def get_streaks(history: list[int]):
     streaks = {}
     for k, s in ENEMIES_SET.items():
-        s1 = 0
-        s2 = 0
+        d = {77: 0, 88: 0, 99: 0}
         for i in range(len(history) - 1):
             if history[i] in s:
-                s1 = 0 if history[i + 1] in BROTHER_1_SET else s1 + 1
-                s2 = 0 if history[i + 1] in BROTHER_2_SET else s2 + 1
-        streaks[k] = (s1, s2)
+                for b in [77, 88, 99]:
+                    d[b] = 0 if history[i + 1] in BROTHER_SETS[b] else d[b] + 1
+        streaks[k] = d
     return streaks
 
 def short_enemy_msg(k: int, emoji: str = "🚨") -> str:
@@ -186,18 +188,19 @@ def send(chat_id: str, text: str) -> bool:
 
 def help_text() -> str:
     return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"👥 اخوان 1: 25 - 28 - 31 - 34\n"
-        f"👥 اخوان 2: 3 - 6 - 9 - 12\n"
+        f"👥 اخوان 77: 14 - 17 - 20 - 23\n"
+        f"👥 اخوان 88: 25 - 28 - 31 - 34\n"
+        f"👥 اخوان 99: 27 - 30 - 33 - 36\n"
         f"⚔️ عدو 1: 1 - 4 - 7 - 10\n"
         f"⚔️ عدو 2: 13 - 16 - 19 - 22\n"
         f"⚔️ عدو 3: 2 - 5 - 8 - 11\n"
-        f"⚔️ عدو 4: 14 - 17 - 20 - 23\n"
-        f"⚔️ عدو 5: 26 - 29 - 32 - 35\n"
-        f"⚔️ عدو 6: 15 - 18 - 21 - 24\n"
-        f"⚔️ عدو 7: 27 - 30 - 33 - 36\n\n"
-        f"🎯 كل اخوان بروحه\n"
-        f"🎯 طاح وخرج ولم يذهب لاخوان 1 👉 يزيد عداد اخوان 1 بس\n"
-        f"🎯 طاح وخرج ولم يذهب لاخوان 2 👉 يزيد عداد اخوان 2 بس\n"
+        f"⚔️ عدو 4: 26 - 29 - 32 - 35\n"
+        f"⚔️ عدو 5: 15 - 18 - 21 - 24\n"
+        f"⚔️ عدو 6: 3 - 6 - 9 - 12\n\n"
+        f"🎯 كل اخوان بروحه - 77 و 88 و 99\n"
+        f"🎯 طاح وخرج ولم يذهب لاخوان 77 👉 يزيد عداد 77 بس\n"
+        f"🎯 طاح وخرج ولم يذهب لاخوان 88 👉 يزيد عداد 88 بس\n"
+        f"🎯 طاح وخرج ولم يذهب لاخوان 99 👉 يزيد عداد 99 بس\n"
         f"🚨 بعد 10 كل الرسايل كبيره\n\n"
         f"🟢 علامة خضرا: ارسل الرقم مع x مثال: 28x\n\n"
         f"1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = وضع الأعداء\n\n/start /status /help")
@@ -212,10 +215,9 @@ def handle_new_history(chat_id: str, numbers: list[int]) -> None:
     streaks = get_streaks(numbers)
     lines = [f"<b>{BOT_VERSION} — تم التفعيل</b>", f"📚 {len(numbers)} لفة"]
     alerted = []
-    for k in range(1, 8):
-        s1, s2 = streaks[k]
-        if s1 >= NEED: alerted.append((k, 1, s1))
-        if s2 >= NEED: alerted.append((k, 2, s2))
+    for k in range(1, 7):
+        for b in [77, 88, 99]:
+            if streaks[k][b] >= NEED: alerted.append((k, b, streaks[k][b]))
     if alerted:
         lines.append("")
         for k, b, s in alerted:
@@ -247,25 +249,30 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
 
     if "عدو" in prev_group:
         k = int(prev_group.split()[-1])
-        s1, s2 = after[k]
-        if number in BROTHER_1_SET:
-            msg += f"\nعدو {k} راح للاخوان 1 ✅ صار 0"
-            msg += f"\nعدو {k} ماراح علي الاخوان 2 {s2} مرات"
-        elif number in BROTHER_2_SET:
-            msg += f"\nعدو {k} ماراح علي الاخوان 1 {s1} مرات"
-            msg += f"\nعدو {k} راح للاخوان 2 ✅ صار 0"
+        s77 = after[k][77]; s88 = after[k][88]; s99 = after[k][99]
+        if number in BROTHER_77_SET:
+            msg += f"\nعدو {k} راح للاخوان 77 ✅ صار 0"
+            msg += f"\nعدو {k} ماراح علي الاخوان 88 {s88} مرات"
+            msg += f"\nعدو {k} ماراح علي الاخوان 99 {s99} مرات"
+        elif number in BROTHER_88_SET:
+            msg += f"\nعدو {k} ماراح علي الاخوان 77 {s77} مرات"
+            msg += f"\nعدو {k} راح للاخوان 88 ✅ صار 0"
+            msg += f"\nعدو {k} ماراح علي الاخوان 99 {s99} مرات"
+        elif number in BROTHER_99_SET:
+            msg += f"\nعدو {k} ماراح علي الاخوان 77 {s77} مرات"
+            msg += f"\nعدو {k} ماراح علي الاخوان 88 {s88} مرات"
+            msg += f"\nعدو {k} راح للاخوان 99 ✅ صار 0"
         else:
-            msg += f"\nعدو {k} ماراح علي الاخوان 1 {s1} مرات"
-            msg += f"\nعدو {k} ماراح علي الاخوان 2 {s2} مرات"
+            msg += f"\nعدو {k} ماراح علي الاخوان 77 {s77} مرات"
+            msg += f"\nعدو {k} ماراح علي الاخوان 88 {s88} مرات"
+            msg += f"\nعدو {k} ماراح علي الاخوان 99 {s99} مرات"
     else:
         msg += f"\n{prev_num} 👉 {number} = اللفة اللي قبلها كانت {prev_group}"
 
-    # بعد 10 كل الرسايل كبيره - لكل اخوان بروحه
     active = []
-    for k in range(1, 8):
-        s1, s2 = after[k]
-        if s1 >= NEED: active.append((k, 1, s1))
-        if s2 >= NEED: active.append((k, 2, s2))
+    for k in range(1, 7):
+        for b in [77, 88, 99]:
+            if after[k][b] >= NEED: active.append((k, b, after[k][b]))
     if active:
         for k, b, s in active:
             msg += f"\n\n{short_enemy_msg(k, '🚨')}"
@@ -278,12 +285,12 @@ def handle_status(chat_id: str, history: list[int]) -> None:
         send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
     streaks = get_streaks(history)
     lines = ["<b>الأعداء - كل اخوان بروحه:</b>"]
-    for k in range(1, 8):
-        s1, s2 = streaks[k]
+    for k in range(1, 7):
         nums = " - ".join(map(str, ENEMIES[k]))
         lines.append(f"عدو {k}: {nums}")
-        lines.append(f"  👉 اخوان 1 = {s1} {'🚨' if s1 >= NEED else ''}")
-        lines.append(f"  👉 اخوان 2 = {s2} {'🚨' if s2 >= NEED else ''}")
+        for b in [77, 88, 99]:
+            s = streaks[k][b]
+            lines.append(f"  👉 اخوان {b} = {s} {'🚨' if s >= NEED else ''}")
     send(chat_id, "\n".join(lines))
 
 def process(message: dict[str, Any], update_id: str) -> None:
