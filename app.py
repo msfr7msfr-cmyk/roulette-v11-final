@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V520 (طاح وخرج ولم يذهب الي الاخوان)."""
+"""Roulette bot — V521 (كل اخوان بروحه)."""
 from __future__ import annotations
 import hmac, html, json, logging, os, re, secrets, sqlite3, time, unicodedata
 from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V520"
+BOT_VERSION = "V521"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -29,6 +29,8 @@ BROTHER_1 = [25, 28, 31, 34]
 BROTHER_2 = [3, 6, 9, 12]
 BROTHERS = BROTHER_1 + BROTHER_2
 BROTHERS_SET = set(BROTHERS)
+BROTHER_1_SET = set(BROTHER_1)
+BROTHER_2_SET = set(BROTHER_2)
 
 ENEMIES = {
     1: [1, 4, 7, 10],
@@ -77,18 +79,21 @@ def get_group_name(n: int) -> str:
         if n in v: return f"عدو {k}"
     return "صفر"
 
-# عداد: طاح وخرج ولم يذهب الي الاخوان = +1 ، طاح وراح للاخوان = 0
+# V521: كل اخوان بروحه
+# streaks[k] = (ضد اخوان 1, ضد اخوان 2)
+# طاح وخرج ولم يذهب لاخوان 1 = +1 لعداد 1 فقط، والعكس
 def get_streaks(history: list[int]):
     streaks = {}
     for k, s in ENEMIES_SET.items():
-        streak = 0
+        s1 = 0
+        s2 = 0
         for i in range(len(history) - 1):
             if history[i] in s:
-                streak = 0 if history[i + 1] in BROTHERS_SET else streak + 1
-        streaks[k] = streak
+                s1 = 0 if history[i + 1] in BROTHER_1_SET else s1 + 1
+                s2 = 0 if history[i + 1] in BROTHER_2_SET else s2 + 1
+        streaks[k] = (s1, s2)
     return streaks
 
-# رسالة كبيرة: عدو + 4 ارقام تحت بعض + طاح وخرج ولم يذهب الي الاخوان
 def short_enemy_msg(k: int, emoji: str = "🚨") -> str:
     lines = [f"{emoji} <b>عدو {k}</b>"]
     for n in ENEMIES[k]:
@@ -190,8 +195,9 @@ def help_text() -> str:
         f"⚔️ عدو 5: 26 - 29 - 32 - 35\n"
         f"⚔️ عدو 6: 15 - 18 - 21 - 24\n"
         f"⚔️ عدو 7: 27 - 30 - 33 - 36\n\n"
-        f"🎯 طاح وخرج ولم يذهب الي الاخوان 👉 يزيد العدد\n"
-        f"🎯 طاح وراح للاخوان 👉 يصفر 0\n"
+        f"🎯 كل اخوان بروحه\n"
+        f"🎯 طاح وخرج ولم يذهب لاخوان 1 👉 يزيد عداد اخوان 1 بس\n"
+        f"🎯 طاح وخرج ولم يذهب لاخوان 2 👉 يزيد عداد اخوان 2 بس\n"
         f"🚨 بعد 10 كل الرسايل كبيره\n\n"
         f"🟢 علامة خضرا: ارسل الرقم مع x مثال: 28x\n\n"
         f"1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = وضع الأعداء\n\n/start /status /help")
@@ -205,12 +211,16 @@ def handle_new_history(chat_id: str, numbers: list[int]) -> None:
     save_user(chat_id, history=numbers, loss_streak=0, pending_avoid=[])
     streaks = get_streaks(numbers)
     lines = [f"<b>{BOT_VERSION} — تم التفعيل</b>", f"📚 {len(numbers)} لفة"]
-    alerted = [k for k in range(1, 8) if streaks[k] >= NEED]
+    alerted = []
+    for k in range(1, 8):
+        s1, s2 = streaks[k]
+        if s1 >= NEED: alerted.append((k, 1, s1))
+        if s2 >= NEED: alerted.append((k, 2, s2))
     if alerted:
         lines.append("")
-        for k in alerted:
+        for k, b, s in alerted:
             lines.append(short_enemy_msg(k, "🚨"))
-            lines.append(f"طاح وخرج ولم يذهب الي الاخوان {streaks[k]} مرات")
+            lines.append(f"طاح وخرج ولم يذهب الي الاخوان {b} {s} مرات")
             lines.append("")
     else:
         lines.append("✅ ما في عدو وصل 10")
@@ -225,7 +235,6 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً."); return
     if is_green: send_green_alert(chat_id, number)
 
-    before = get_streaks(history_before)
     history = history_before + [number]
     save_user(chat_id, history=history, loss_streak=0, pending_avoid=[])
     after = get_streaks(history)
@@ -238,20 +247,29 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
 
     if "عدو" in prev_group:
         k = int(prev_group.split()[-1])
-        if number in BROTHERS_SET:
-            msg += f"\n{prev_group} راح للاخوان ✅ صار 0"
+        s1, s2 = after[k]
+        if number in BROTHER_1_SET:
+            msg += f"\nعدو {k} راح للاخوان 1 ✅ صار 0"
+            msg += f"\nعدو {k} ماراح علي الاخوان 2 {s2} مرات"
+        elif number in BROTHER_2_SET:
+            msg += f"\nعدو {k} ماراح علي الاخوان 1 {s1} مرات"
+            msg += f"\nعدو {k} راح للاخوان 2 ✅ صار 0"
         else:
-            # الصيغة اللي طلبتها: عدو X ماراح علي الاخوان X مرات
-            msg += f"\nعدو {k} ماراح علي الاخوان {after[k]} مرات"
+            msg += f"\nعدو {k} ماراح علي الاخوان 1 {s1} مرات"
+            msg += f"\nعدو {k} ماراح علي الاخوان 2 {s2} مرات"
     else:
         msg += f"\n{prev_num} 👉 {number} = اللفة اللي قبلها كانت {prev_group}"
 
-    # V520 - بعد 10 كل الرسايل كبيره بنفس صياغتك
-    active_alerts = [k for k in range(1, 8) if after[k] >= NEED]
-    if active_alerts:
-        for k in active_alerts:
+    # بعد 10 كل الرسايل كبيره - لكل اخوان بروحه
+    active = []
+    for k in range(1, 8):
+        s1, s2 = after[k]
+        if s1 >= NEED: active.append((k, 1, s1))
+        if s2 >= NEED: active.append((k, 2, s2))
+    if active:
+        for k, b, s in active:
             msg += f"\n\n{short_enemy_msg(k, '🚨')}"
-            msg += f"\nطاح وخرج ولم يذهب الي الاخوان {after[k]} مرات"
+            msg += f"\nطاح وخرج ولم يذهب الي الاخوان {b} {s} مرات"
 
     send(chat_id, msg)
 
@@ -259,13 +277,13 @@ def handle_status(chat_id: str, history: list[int]) -> None:
     if len(history) < 10:
         send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
     streaks = get_streaks(history)
-    lines = ["<b>الأعداء:</b>"]
+    lines = ["<b>الأعداء - كل اخوان بروحه:</b>"]
     for k in range(1, 8):
+        s1, s2 = streaks[k]
         nums = " - ".join(map(str, ENEMIES[k]))
-        if streaks[k] >= NEED:
-            lines.append(f"🚨 عدو {k}: {nums} = {streaks[k]} مرات ماراح علي الاخوان")
-        else:
-            lines.append(f"• عدو {k}: {nums} = {streaks[k]}")
+        lines.append(f"عدو {k}: {nums}")
+        lines.append(f"  👉 اخوان 1 = {s1} {'🚨' if s1 >= NEED else ''}")
+        lines.append(f"  👉 اخوان 2 = {s2} {'🚨' if s2 >= NEED else ''}")
     send(chat_id, "\n".join(lines))
 
 def process(message: dict[str, Any], update_id: str) -> None:
