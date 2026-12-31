@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V519 (بعد 10 كل الرسايل كبيره)."""
+"""Roulette bot — V520 (طاح وخرج ولم يذهب الي الاخوان)."""
 from __future__ import annotations
 import hmac, html, json, logging, os, re, secrets, sqlite3, time, unicodedata
 from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V519"
+BOT_VERSION = "V520"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -77,7 +77,7 @@ def get_group_name(n: int) -> str:
         if n in v: return f"عدو {k}"
     return "صفر"
 
-# عداد لكل عدو: طاح وبعده اخوان = 0، طاح وبعده مو اخوان = +1
+# عداد: طاح وخرج ولم يذهب الي الاخوان = +1 ، طاح وراح للاخوان = 0
 def get_streaks(history: list[int]):
     streaks = {}
     for k, s in ENEMIES_SET.items():
@@ -88,7 +88,7 @@ def get_streaks(history: list[int]):
         streaks[k] = streak
     return streaks
 
-# رسالة قصيرة: رقم العدو + 4 أرقام تحت بعض
+# رسالة كبيرة: عدو + 4 ارقام تحت بعض + طاح وخرج ولم يذهب الي الاخوان
 def short_enemy_msg(k: int, emoji: str = "🚨") -> str:
     lines = [f"{emoji} <b>عدو {k}</b>"]
     for n in ENEMIES[k]:
@@ -190,8 +190,9 @@ def help_text() -> str:
         f"⚔️ عدو 5: 26 - 29 - 32 - 35\n"
         f"⚔️ عدو 6: 15 - 18 - 21 - 24\n"
         f"⚔️ عدو 7: 27 - 30 - 33 - 36\n\n"
-        f"🎯 طاح عدو وبعده جا اخوان 👉 نصفر\n"
-        f"🚨 طاح عدو 10 مرات ورا بعض بدون اخوان 👉 تنبيه كبير كل لفة بعد 10\n\n"
+        f"🎯 طاح وخرج ولم يذهب الي الاخوان 👉 يزيد العدد\n"
+        f"🎯 طاح وراح للاخوان 👉 يصفر 0\n"
+        f"🚨 بعد 10 كل الرسايل كبيره\n\n"
         f"🟢 علامة خضرا: ارسل الرقم مع x مثال: 28x\n\n"
         f"1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = وضع الأعداء\n\n/start /status /help")
 
@@ -209,7 +210,7 @@ def handle_new_history(chat_id: str, numbers: list[int]) -> None:
         lines.append("")
         for k in alerted:
             lines.append(short_enemy_msg(k, "🚨"))
-            lines.append(f"طاح {streaks[k]} مرات بدون اخوان")
+            lines.append(f"طاح وخرج ولم يذهب الي الاخوان {streaks[k]} مرات")
             lines.append("")
     else:
         lines.append("✅ ما في عدو وصل 10")
@@ -233,25 +234,24 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     prev_num = history_before[-1]
     prev_group = get_group_name(prev_num)
 
-    # رسالة قصيرة فقط
     msg = f"{format_number_with_line(number)}\n✅ {number} - {group}"
 
     if "عدو" in prev_group:
         k = int(prev_group.split()[-1])
         if number in BROTHERS_SET:
-            msg += f"\n{prev_group} 👉 اخوان ✅ صار 0"
+            msg += f"\n{prev_group} راح للاخوان ✅ صار 0"
         else:
-            msg += f"\n{prev_group} 👉 مو اخوان ❌ صار {after[k]}"
+            # الصيغة اللي طلبتها: عدو X ماراح علي الاخوان X مرات
+            msg += f"\nعدو {k} ماراح علي الاخوان {after[k]} مرات"
     else:
         msg += f"\n{prev_num} 👉 {number} = اللفة اللي قبلها كانت {prev_group}"
 
-    # V519 - بعد 10 كل الرسايل كبيره
-    # اذا اي عدو وصل 10 او اكثر، نرسل التنبيه الكبير كل لفة، مو مرة وحدة بس
+    # V520 - بعد 10 كل الرسايل كبيره بنفس صياغتك
     active_alerts = [k for k in range(1, 8) if after[k] >= NEED]
     if active_alerts:
         for k in active_alerts:
             msg += f"\n\n{short_enemy_msg(k, '🚨')}"
-            msg += f"\nطاح {after[k]} مرات بدون اخوان"
+            msg += f"\nطاح وخرج ولم يذهب الي الاخوان {after[k]} مرات"
 
     send(chat_id, msg)
 
@@ -263,7 +263,7 @@ def handle_status(chat_id: str, history: list[int]) -> None:
     for k in range(1, 8):
         nums = " - ".join(map(str, ENEMIES[k]))
         if streaks[k] >= NEED:
-            lines.append(f"🚨 عدو {k}: {nums} = {streaks[k]}")
+            lines.append(f"🚨 عدو {k}: {nums} = {streaks[k]} مرات ماراح علي الاخوان")
         else:
             lines.append(f"• عدو {k}: {nums} = {streaks[k]}")
     send(chat_id, "\n".join(lines))
