@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V518 (رسالة قصيرة + تنبيه مرة وحدة فقط)."""
+"""Roulette bot — V519 (بعد 10 كل الرسايل كبيره)."""
 from __future__ import annotations
 import hmac, html, json, logging, os, re, secrets, sqlite3, time, unicodedata
 from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V518"
+BOT_VERSION = "V519"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -191,7 +191,7 @@ def help_text() -> str:
         f"⚔️ عدو 6: 15 - 18 - 21 - 24\n"
         f"⚔️ عدو 7: 27 - 30 - 33 - 36\n\n"
         f"🎯 طاح عدو وبعده جا اخوان 👉 نصفر\n"
-        f"🚨 طاح عدو 10 مرات ورا بعض بدون اخوان 👉 تنبيه مرة وحدة فقط\n\n"
+        f"🚨 طاح عدو 10 مرات ورا بعض بدون اخوان 👉 تنبيه كبير كل لفة بعد 10\n\n"
         f"🟢 علامة خضرا: ارسل الرقم مع x مثال: 28x\n\n"
         f"1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = وضع الأعداء\n\n/start /status /help")
 
@@ -245,11 +245,11 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     else:
         msg += f"\n{prev_num} 👉 {number} = اللفة اللي قبلها كانت {prev_group}"
 
-    # V518 - التصليح: تنبيه مرة وحدة فقط لما يوصل 10 لأول مرة
-    # ما نعيد التنبيه كل لفة
-    new_alerts = [k for k in range(1, 8) if after[k] >= NEED and before[k] < NEED]
-    if new_alerts:
-        for k in new_alerts:
+    # V519 - بعد 10 كل الرسايل كبيره
+    # اذا اي عدو وصل 10 او اكثر، نرسل التنبيه الكبير كل لفة، مو مرة وحدة بس
+    active_alerts = [k for k in range(1, 8) if after[k] >= NEED]
+    if active_alerts:
+        for k in active_alerts:
             msg += f"\n\n{short_enemy_msg(k, '🚨')}"
             msg += f"\nطاح {after[k]} مرات بدون اخوان"
 
