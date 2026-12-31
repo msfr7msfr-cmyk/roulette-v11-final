@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V516 (مبسط - سطر واحد)."""
+"""Roulette bot — V517 (رسالة قصيرة: رقم العدو + 4 أرقام فقط)."""
 from __future__ import annotations
 import hmac, html, json, logging, os, re, secrets, sqlite3, time, unicodedata
 from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V516"
+BOT_VERSION = "V517"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -25,7 +25,6 @@ COL2 = [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35]
 COL3 = [3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36]
 NEED = 10
 
-# ===== المجموعات =====
 BROTHER_1 = [25, 28, 31, 34]
 BROTHER_2 = [3, 6, 9, 12]
 BROTHERS = BROTHER_1 + BROTHER_2
@@ -78,34 +77,23 @@ def get_group_name(n: int) -> str:
         if n in v: return f"عدو {k}"
     return "صفر"
 
-# ===== الفكرة المبسطة =====
-# لكل عدو عداد يبدأ 0
-# طاح عدو وبعده جا اخوان 👉 العداد يرجع 0
-# طاح عدو وبعده ما جا اخوان 👉 العداد +1
-# العداد وصل 10 👉 تنبيه
-
+# عداد لكل عدو: طاح وبعده اخوان = 0، طاح وبعده مو اخوان = +1
 def get_streaks(history: list[int]):
     streaks = {}
     for k, s in ENEMIES_SET.items():
         streak = 0
         for i in range(len(history) - 1):
             if history[i] in s:
-                if history[i + 1] in BROTHERS_SET:
-                    streak = 0
-                else:
-                    streak += 1
+                streak = 0 if history[i + 1] in BROTHERS_SET else streak + 1
         streaks[k] = streak
     return streaks
 
-def streaks_line(streaks: dict) -> str:
-    # سطر واحد لكل الأعداء
-    parts = []
-    for k in range(1, 8):
-        if streaks[k] >= NEED:
-            parts.append(f"عدو {k}: {streaks[k]}🚨")
-        else:
-            parts.append(f"عدو {k}: {streaks[k]}")
-    return " | ".join(parts)
+# رسالة قصيرة: رقم العدو + 4 أرقام تحت بعض
+def short_enemy_msg(k: int, emoji: str = "🚨") -> str:
+    lines = [f"{emoji} <b>عدو {k}</b>"]
+    for n in ENEMIES[k]:
+        lines.append(f"{n}")
+    return "\n".join(lines)
 
 def parse_numbers(text: str) -> list[int]:
     normalized = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text).strip()
@@ -203,7 +191,7 @@ def help_text() -> str:
         f"⚔️ عدو 6: 15 - 18 - 21 - 24\n"
         f"⚔️ عدو 7: 27 - 30 - 33 - 36\n\n"
         f"🎯 طاح عدو وبعده جا اخوان 👉 نصفر\n"
-        f"🚨 طاح عدو 10 مرات ورا بعض بدون اخوان 👉 تنبيه\n\n"
+        f"🚨 طاح عدو 10 مرات ورا بعض بدون اخوان 👉 تنبيه قصير\n\n"
         f"🟢 علامة خضرا: ارسل الرقم مع x مثال: 28x\n\n"
         f"1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = وضع الأعداء\n\n/start /status /help")
 
@@ -215,11 +203,16 @@ def send_green_alert(chat_id: str, green_num: int):
 def handle_new_history(chat_id: str, numbers: list[int]) -> None:
     save_user(chat_id, history=numbers, loss_streak=0, pending_avoid=[])
     streaks = get_streaks(numbers)
-    msg = f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 السجل: {len(numbers)} لفة\n🔢 أول رقم: <b>{numbers[0]}</b> | آخر رقم: <b>{numbers[-1]}</b>\n\n<b>وضع الأعداء:</b>\n{streaks_line(streaks)}\n\n"
-    for k in range(1, 8):
-        if streaks[k] >= NEED:
-            msg += f"\n🚨 عدو {k} طاح {streaks[k]} مرات ولا مرة راح حق الاخوان 1 او 2"
-    send(chat_id, msg)
+    # رسالة قصيرة بس
+    lines = [f"<b>{BOT_VERSION} — تم التفعيل</b>", f"📚 {len(numbers)} لفة"]
+    alerted = [k for k in range(1, 8) if streaks[k] >= NEED]
+    if alerted:
+        lines.append("")
+        for k in alerted:
+            lines.append(short_enemy_msg(k, "🚨"))
+    else:
+        lines.append("✅ ما في عدو وصل 10")
+    send(chat_id, "\n".join(lines))
 
 def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = False) -> None:
     if not claim_update(update_id):
@@ -239,46 +232,41 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     prev_num = history_before[-1]
     prev_group = get_group_name(prev_num)
 
-    # رسالة مبسطة - سطر واحد لكل شي
-    msg = f"{format_number_with_line(number)}\n✅ تم تسجيل {number} - {group}\n"
+    # ===== رسالة قصيرة فقط =====
+    # 1) تسجيل الرقم - سطر واحد
+    msg = f"{format_number_with_line(number)}\n✅ {number} - {group}"
 
+    # 2) شنو صار للعدو اللي قبله؟ سطر واحد بس
     if "عدو" in prev_group:
         k = int(prev_group.split()[-1])
         if number in BROTHERS_SET:
-            msg += f"\n{prev_num} 👉 {number} = راح على الاخوان ✅ - {prev_group} صار 0 / 10"
+            msg += f"\n{prev_group} 👉 اخوان ✅ صار 0"
         else:
-            msg += f"\n{prev_num} 👉 {number} = ما راح على الاخوان ❌ - {prev_group} صار {after[k]} / 10"
-    else:
-        msg += f"\n{prev_num} 👉 {number} = اللفة اللي قبلها كانت {prev_group}"
+            msg += f"\n{prev_group} 👉 مو اخوان ❌ صار {after[k]}"
 
-    # تنبيه جديد وصل 10
+    # 3) اذا في عدو وصل 10 - رسالة قصيرة: رقم العدو + 4 أرقام فقط
     new_alerts = [k for k in range(1, 8) if after[k] >= NEED and before[k] < NEED]
-    if new_alerts:
-        for k in new_alerts:
-            msg += f"\n\n🚨 <b>عدو {k} طاح 10 مرات ولا مرة راح حق الاخوان 1 او 2</b>"
-            msg += f"\n<b>عدو {k}:</b>\n"
-            for n in ENEMIES[k]: msg += f"{n}\n"
-    else:
-        still = [k for k in range(1, 8) if after[k] >= NEED]
-        if still:
-            for k in still:
-                msg += f"\n\n🚨 عدو {k} لسه واصل {after[k]} بدون اخوان"
+    still = [k for k in range(1, 8) if after[k] >= NEED and k not in new_alerts]
+    if new_alerts or still:
+        msg += "\n"
+        for k in new_alerts + still:
+            msg += f"\n{short_enemy_msg(k, '🚨')}"
+            msg += f"\nطاح {after[k]} مرات بدون اخوان"
 
-    msg += f"\n\n<b>الأعداء:</b>\n{streaks_line(after)}"
     send(chat_id, msg)
 
 def handle_status(chat_id: str, history: list[int]) -> None:
     if len(history) < 10:
         send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
     streaks = get_streaks(history)
-    msg = f"<b>وضع الأعداء:</b>\n{streaks_line(streaks)}\n\n"
+    lines = ["<b>الأعداء:</b>"]
     for k in range(1, 8):
         nums = " - ".join(map(str, ENEMIES[k]))
         if streaks[k] >= NEED:
-            msg += f"🚨 عدو {k} ({nums}): {streaks[k]} / 10 - تنبيه!\n"
+            lines.append(f"🚨 عدو {k}: {nums} = {streaks[k]}")
         else:
-            msg += f"• عدو {k} ({nums}): {streaks[k]} / 10\n"
-    send(chat_id, msg)
+            lines.append(f"• عدو {k}: {nums} = {streaks[k]}")
+    send(chat_id, "\n".join(lines))
 
 def process(message: dict[str, Any], update_id: str) -> None:
     chat = message.get("chat")
