@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V517 (رسالة قصيرة: رقم العدو + 4 أرقام فقط)."""
+"""Roulette bot — V518 (رسالة قصيرة + تنبيه مرة وحدة فقط)."""
 from __future__ import annotations
 import hmac, html, json, logging, os, re, secrets, sqlite3, time, unicodedata
 from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V517"
+BOT_VERSION = "V518"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -191,7 +191,7 @@ def help_text() -> str:
         f"⚔️ عدو 6: 15 - 18 - 21 - 24\n"
         f"⚔️ عدو 7: 27 - 30 - 33 - 36\n\n"
         f"🎯 طاح عدو وبعده جا اخوان 👉 نصفر\n"
-        f"🚨 طاح عدو 10 مرات ورا بعض بدون اخوان 👉 تنبيه قصير\n\n"
+        f"🚨 طاح عدو 10 مرات ورا بعض بدون اخوان 👉 تنبيه مرة وحدة فقط\n\n"
         f"🟢 علامة خضرا: ارسل الرقم مع x مثال: 28x\n\n"
         f"1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = وضع الأعداء\n\n/start /status /help")
 
@@ -203,13 +203,14 @@ def send_green_alert(chat_id: str, green_num: int):
 def handle_new_history(chat_id: str, numbers: list[int]) -> None:
     save_user(chat_id, history=numbers, loss_streak=0, pending_avoid=[])
     streaks = get_streaks(numbers)
-    # رسالة قصيرة بس
     lines = [f"<b>{BOT_VERSION} — تم التفعيل</b>", f"📚 {len(numbers)} لفة"]
     alerted = [k for k in range(1, 8) if streaks[k] >= NEED]
     if alerted:
         lines.append("")
         for k in alerted:
             lines.append(short_enemy_msg(k, "🚨"))
+            lines.append(f"طاح {streaks[k]} مرات بدون اخوان")
+            lines.append("")
     else:
         lines.append("✅ ما في عدو وصل 10")
     send(chat_id, "\n".join(lines))
@@ -232,25 +233,24 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     prev_num = history_before[-1]
     prev_group = get_group_name(prev_num)
 
-    # ===== رسالة قصيرة فقط =====
-    # 1) تسجيل الرقم - سطر واحد
+    # رسالة قصيرة فقط
     msg = f"{format_number_with_line(number)}\n✅ {number} - {group}"
 
-    # 2) شنو صار للعدو اللي قبله؟ سطر واحد بس
     if "عدو" in prev_group:
         k = int(prev_group.split()[-1])
         if number in BROTHERS_SET:
             msg += f"\n{prev_group} 👉 اخوان ✅ صار 0"
         else:
             msg += f"\n{prev_group} 👉 مو اخوان ❌ صار {after[k]}"
+    else:
+        msg += f"\n{prev_num} 👉 {number} = اللفة اللي قبلها كانت {prev_group}"
 
-    # 3) اذا في عدو وصل 10 - رسالة قصيرة: رقم العدو + 4 أرقام فقط
+    # V518 - التصليح: تنبيه مرة وحدة فقط لما يوصل 10 لأول مرة
+    # ما نعيد التنبيه كل لفة
     new_alerts = [k for k in range(1, 8) if after[k] >= NEED and before[k] < NEED]
-    still = [k for k in range(1, 8) if after[k] >= NEED and k not in new_alerts]
-    if new_alerts or still:
-        msg += "\n"
-        for k in new_alerts + still:
-            msg += f"\n{short_enemy_msg(k, '🚨')}"
+    if new_alerts:
+        for k in new_alerts:
+            msg += f"\n\n{short_enemy_msg(k, '🚨')}"
             msg += f"\nطاح {after[k]} مرات بدون اخوان"
 
     send(chat_id, msg)
