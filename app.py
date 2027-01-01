@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V525 (كل الارقام - ما راح لها)."""
+"""Roulette bot — V528 (وين راح)."""
 from __future__ import annotations
 import hmac, html, json, logging, os, re, secrets, sqlite3, time, unicodedata
 from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V525"
+BOT_VERSION = "V528"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -51,8 +51,9 @@ def get_dozen_range(d: int) -> str:
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
-# V525: كل الارقام 0-36
-def get_never_went_to(history: list[int], n: int):
+# V528: وين راح - اللي بعده
+# ناخذ اخر 300 لفة، كل مرة طاح فيها N، شنو طاح بعده
+def get_went_to(history: list[int], n: int):
     h = history[-300:] if len(history) > 300 else history
     went = set()
     count = 0
@@ -60,27 +61,23 @@ def get_never_went_to(history: list[int], n: int):
         if h[i] == n:
             went.add(h[i + 1])
             count += 1
-    never = [x for x in range(0, 37) if x not in went]
-    return never, went, count
+    return sorted(list(went)), count
 
-def format_never(n: int, history: list[int]) -> str:
-    never, went, count = get_never_went_to(history, n)
+def format_went_to(n: int, history: list[int]) -> str:
+    went, count = get_went_to(history, n)
     if count == 0:
-        return f"❌ {n} للحين ما طاح ولا مرة"
-    return f"🚫 <b>{n} ما راح لـ ({len(never)}):</b>\n" + " - ".join(map(str, never)) + f"\n📊 طاح {count} مرة، وراح لـ {len(went)} بس"
+        return f"❌ {n} للحين ما طاح ولا مرة في السجل"
+    return f"✅ <b>{n} راح لـ ({len(went)} رقم):</b>\n" + " - ".join(map(str, went)) + f"\n📊 طاح {n} {count} مرة خلال 300 لفة"
 
-def send_all_never(chat_id: str, history: list[int]):
-    # نرسل على دفعات عشان ما يطول الرسالة
-    header = f"<b>{BOT_VERSION} — كل الارقام ما راح لها (اخر 300 لفة)</b>\n📚 {len(history)} لفة\n"
-    send(chat_id, header)
+def send_all_went_to(chat_id: str, history: list[int]):
+    send(chat_id, f"<b>{BOT_VERSION} — كل الارقام وين راحوا (اخر 300 لفة)</b>\n📚 {len(history)} لفة\n")
     chunk = ""
     for n in range(0, 37):
-        never, went, count = get_never_went_to(history, n)
+        went, count = get_went_to(history, n)
         if count == 0:
             line = f"\n<b>{n}</b>: ما طاح ولا مرة\n"
         else:
-            line = f"\n<b>{n} ما راح لـ ({len(never)}):</b>\n" + " - ".join(map(str, never)) + "\n"
-        # اذا قرب يمتلئ، ارسل وابدأ جديد
+            line = f"\n<b>{n} راح لـ ({len(went)}):</b>\n" + " - ".join(map(str, went)) + "\n"
         if len(chunk) + len(line) > 3500:
             send(chat_id, chunk)
             chunk = line
@@ -168,14 +165,13 @@ def send(chat_id: str, text: str) -> bool:
 
 def help_text() -> str:
     return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"🚫 الفكرة: كل رقم وين ما راح\n"
-        f"مثال: 20 ما راح لـ 17 رقم، 5 ما راح لـ 15 رقم ... وكل الارقام 0-36\n\n"
+        f"✅ الفكرة: اذا طاح رقم، وين راح؟\n"
+        f"مثال: طاح 9 👉 9 راح لـ 7 ارقام: 8 - 9 - 13 - 18 - 22 - 25 - 31\n\n"
         f"🟢 علامة خضرا: ارسل الرقم مع x مثال: 28x\n\n"
-        f"1) أرسل السجل كاملاً (300 لفة) 👉 يرسل لك كل الارقام\n"
-        f"2) بعدها كل لفة كرقم واحد 👉 يقول لك هالرقم وين ما راح\n"
-        f"3) /all = كل الارقام وين ما راحوا\n"
-        f"4) /nogo 20 = بس 20 وين ما راح\n"
-        f"5) /status = اخر رقم ووين ما راح\n\n/start /all /status /help")
+        f"1) أرسل السجل كاملاً (300 لفة) 👉 يرسل لك كل الارقام وين راحوا\n"
+        f"2) بعدها كل لفة كرقم واحد 👉 يقول لك هالرقم وين راح\n"
+        f"3) /all = كل الارقام وين راحوا\n"
+        f"4) /went 9 = بس 9 وين راح\n\n/start /all /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -184,8 +180,8 @@ def send_green_alert(chat_id: str, green_num: int):
 
 def handle_new_history(chat_id: str, numbers: list[int]) -> None:
     save_user(chat_id, history=numbers)
-    send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 {len(numbers)} لفة\n⏳ جاري حساب كل الارقام...")
-    send_all_never(chat_id, numbers)
+    send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 {len(numbers)} لفة\n⏳ جاري حساب وين راح كل رقم...")
+    send_all_went_to(chat_id, numbers)
 
 def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = False) -> None:
     if not claim_update(update_id):
@@ -195,22 +191,12 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     if len(history_before) < 10:
         send(chat_id, f"⚠️ {BOT_VERSION}: أرسل السجل أولاً."); return
     if is_green: send_green_alert(chat_id, number)
-
     history = history_before + [number]
     save_user(chat_id, history=history)
-
     msg = f"{format_number_with_line(number)}\n✅ {number}"
-    msg += f"\n\n{format_never(number, history_before)}"
+    msg += f"\n\n{format_went_to(number, history_before)}"
     msg += f"\n\n📩 لتشوف كل الارقام ارسل /all"
     send(chat_id, msg)
-
-def handle_status(chat_id: str, history: list[int]) -> None:
-    if len(history) < 10:
-        send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
-    lines = [f"<b>{BOT_VERSION} - اخر رقم:</b> {history[-1]}"]
-    lines.append("")
-    lines.append(format_never(history[-1], history))
-    send(chat_id, "\n".join(lines))
 
 def process(message: dict[str, Any], update_id: str) -> None:
     chat = message.get("chat")
@@ -220,7 +206,7 @@ def process(message: dict[str, Any], update_id: str) -> None:
     if text in ("/start", "/help"):
         if text == "/start": reset_user(chat_id)
         send(chat_id, help_text()); return
-    if text.lower().startswith("/nogo"):
+    if text.lower().startswith("/went"):
         parts = text.split()
         if len(parts) == 2 and parts[1].isdigit():
             n = int(parts[1])
@@ -228,14 +214,13 @@ def process(message: dict[str, Any], update_id: str) -> None:
                 user = get_user(chat_id); history = json.loads(user["history"])
                 if len(history) < 10:
                     send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
-                send(chat_id, format_never(n, history)); return
-        send(chat_id, "استخدم: /nogo 20"); return
+                send(chat_id, format_went_to(n, history)); return
+        send(chat_id, "استخدم: /went 9"); return
     user = get_user(chat_id); history = json.loads(user["history"])
-    if text == "/status": handle_status(chat_id, history); return
-    if text == "/all":
+    if text == "/all" or text == "/status":
         if len(history) < 10:
             send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
-        send_all_never(chat_id, history); return
+        send_all_went_to(chat_id, history); return
     greens = parse_green(text)
     try: numbers = parse_numbers(text)
     except ValueError as e: send(chat_id, f"⚠️ {BOT_VERSION}: {html.escape(str(e))}"); return
