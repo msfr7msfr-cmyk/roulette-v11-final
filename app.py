@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V530 (مربع واحد قوي + اللي ما راح لها)."""
+"""Roulette bot — V531 (النيبر القوي + وين يروح بعد ما يطيح)."""
 from __future__ import annotations
 import hmac, html, json, logging, os, re, secrets, sqlite3, time, unicodedata
 from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V530"
+BOT_VERSION = "V531"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -21,6 +21,22 @@ HTTP = requests.Session()
 
 RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
 BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33, 35}
+
+# تقسيم النيابر - نبدأ من الصفر - كل نيبر 5 ارقام على ترتيب العجلة
+NEIGHBOURS = {
+    1: [0, 32, 15, 19, 4],
+    2: [21, 2, 25, 17, 34],
+    3: [6, 27, 13, 36, 11],
+    4: [30, 8, 23, 10, 5],
+    5: [24, 16, 33, 1, 20],
+    6: [14, 31, 9, 22, 18],
+    7: [29, 7, 28, 12, 35],
+    8: [3, 26],
+}
+NUM_TO_NEIGHBOUR = {}
+for _g, _nums in NEIGHBOURS.items():
+    for _n in _nums:
+        NUM_TO_NEIGHBOUR[_n] = _g
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -49,96 +65,89 @@ def get_dozen_range(d: int) -> str:
     if d == 2: return "13-24"
     if d == 3: return "25-36"
     return "0"
-def get_dozen_numbers(d: int) -> list[int]:
-    if d == 1: return list(range(1, 13))
-    if d == 2: return list(range(13, 25))
-    if d == 3: return list(range(25, 37))
-    return [0]
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
+def format_neighbour_nums(g: int) -> str:
+    return " - ".join(map(str, NEIGHBOURS[g]))
 
-# V530: مربع واحد قوي بس + اللي ما راح لها
+# V531: النيبر القوي + وين يروح بعد ما يطيح
 def get_window(history: list[int]):
     return history[-WINDOW:] if len(history) > WINDOW else history
 
-def get_dozen_stats(history: list[int]):
+def get_neighbour(n: int) -> int:
+    return NUM_TO_NEIGHBOUR.get(n, 0)
+
+def get_neighbour_stats(history: list[int]):
     h = get_window(history)
     stats = {}
-    for d in [1, 2, 3]:
+    for g in range(1, 9):
         total = 0; same = 0
         for i in range(len(h) - 1):
-            if get_dozen(h[i]) == d:
+            if get_neighbour(h[i]) == g:
                 total += 1
-                if get_dozen(h[i + 1]) == d:
+                if get_neighbour(h[i + 1]) == g:
                     same += 1
         rate = (same / total * 100) if total else 0
-        stats[d] = {"total": total, "same": same, "rate": rate}
+        stats[g] = {"total": total, "same": same, "rate": rate}
     return stats
 
-def get_strong_dozen(history: list[int]):
-    stats = get_dozen_stats(history)
-    # مربع واحد قوي بس: الاعلى نسبة رجوع على نفسه، واذا تعادل الاعلى عدد
-    strong = max([1, 2, 3], key=lambda d: (stats[d]["rate"], stats[d]["same"]))
+def get_strong_neighbour(history: list[int]):
+    stats = get_neighbour_stats(history)
+    # نيبر واحد قوي بس: الاعلى نسبة رجوع على نفسه، واذا تعادل الاعلى عدد
+    strong = max(range(1, 9), key=lambda g: (stats[g]["rate"], stats[g]["same"]))
     return strong, stats
 
-def get_not_went_to(history: list[int], n: int):
+def get_transitions(history: list[int], g: int):
     h = get_window(history)
-    d = get_dozen(n)
-    went = set()
-    total_after = 0
+    counts: dict[int, int] = {}
     for i in range(len(h) - 1):
-        if h[i] == n:
-            total_after += 1
-            nxt = h[i + 1]
-            if get_dozen(nxt) == d:
-                went.add(nxt)
-    all_same = get_dozen_numbers(d)
-    not_went = [x for x in all_same if x not in went]
-    return not_went, sorted(list(went)), total_after, d
+        if get_neighbour(h[i]) == g:
+            nxt = get_neighbour(h[i + 1])
+            counts[nxt] = counts.get(nxt, 0) + 1
+    # مرتب من الاكثر للاقل
+    sorted_counts = sorted(counts.items(), key=lambda x: -x[1])
+    return sorted_counts
+
+def get_top_destination(history: list[int], g: int):
+    trans = get_transitions(history, g)
+    if not trans:
+        return None, 0, []
+    return trans[0][0], trans[0][1], trans
 
 def format_strong_info(history: list[int]) -> str:
-    strong, stats = get_strong_dozen(history)
+    strong, stats = get_strong_neighbour(history)
+    top_dest, top_count, trans = get_top_destination(history, strong)
     lines = []
-    for d in [1, 2, 3]:
-        s = stats[d]
-        mark = " 🔥 القوي" if d == strong else ""
-        lines.append(f"{get_dozen_name(d)} ({get_dozen_range(d)}): {s['same']}/{s['total']} = {s['rate']:.1f}%{mark}")
-    return f"<b>المربع القوي (اخر {WINDOW} لفة): {get_dozen_name(strong)} ({get_dozen_range(strong)}) 🔥</b>\n" + "\n".join(lines)
+    for g in range(1, 9):
+        s = stats[g]
+        mark = " 🔥 القوي" if g == strong else ""
+        lines.append(f"نيبر {g}: {format_neighbour_nums(g)} | {s['same']}/{s['total']} = {s['rate']:.1f}%{mark}")
+    msg = f"<b>النيبر القوي (اخر {WINDOW} لفة): نيبر {strong} 🔥</b>\n{format_neighbour_nums(strong)}\n\n" + "\n".join(lines)
+    if top_dest is not None:
+        msg += f"\n\n<b>بعد ما يطيح نيبر {strong}، اكثر شي يروح لـ:</b>\n🔥 <b>نيبر {top_dest}</b> 👉 {top_count} مرة\n{format_neighbour_nums(top_dest)}"
+        if len(trans) > 1:
+            msg += "\n\n<b>كل الوجهات بعد نيبر القوي:</b>"
+            for dest, cnt in trans:
+                msg += f"\nنيبر {dest}: {cnt} مرة - {format_neighbour_nums(dest)}"
+    return msg
 
-def format_not_went(n: int, history: list[int]) -> str:
-    strong, stats = get_strong_dozen(history)
-    d = get_dozen(n)
-    if d == 0:
-        return f"❌ 0 ما له مربع، ما فيه مربع قوي عليه"
-    if d != strong:
-        s = stats[d]
-        return f"❌ <b>{n} ({get_dozen_name(d)}) مو من المربع القوي</b>\nالمربع القوي الحين: <b>{get_dozen_name(strong)} ({get_dozen_range(strong)}) 🔥</b>\n{get_dozen_name(d)}: {s['same']}/{s['total']} = {s['rate']:.1f}%\n\n👉 البوت يقول اللي ما راح لها بس اذا الرقم من المربع القوي"
-    not_went, went, total_after, _ = get_not_went_to(history, n)
-    if total_after == 0:
-        return f"❌ {n} للحين ما طاح ولا مرة في اخر {WINDOW} لفة"
-    if not not_went:
-        return f"✅ <b>{n} ({get_dozen_name(d)}) - مربع قوي 🔥</b>\nراح لكل ارقام نفس المربع، ما بقى ولا رقم ما راح له"
-    return f"✅ <b>{n} ({get_dozen_name(d)}) - مربع قوي 🔥</b>\n<b>الارقام اللي ما راح لها {n} من نفس المربع ({len(not_went)} رقم):</b>\n" + " - ".join(map(str, not_went)) + f"\n\n📊 {n} راح على نفس المربع لـ: {' - '.join(map(str, went)) if went else 'ولا رقم'}\n📊 طاح {n} {total_after} مرة خلال اخر {WINDOW} لفة"
-
-def send_all_strong_only(chat_id: str, history: list[int]):
-    strong, stats = get_strong_dozen(history)
-    send(chat_id, f"{format_strong_info(history)}\n📚 {len(get_window(history))} لفة\n\n<b>بس المربع القوي ({get_dozen_name(strong)}):</b>")
-    chunk = ""
-    for n in get_dozen_numbers(strong):
-        not_went, went, total_after, _ = get_not_went_to(history, n)
-        if total_after == 0:
-            line = f"\n<b>{n}</b>: ما طاح ولا مرة\n"
-        elif not not_went:
-            line = f"\n<b>{n}</b>: راح لكل ارقام المربع\n"
-        else:
-            line = f"\n<b>{n} ما راح لـ ({len(not_went)}):</b>\n" + " - ".join(map(str, not_went)) + "\n"
-        if len(chunk) + len(line) > 3500:
-            send(chat_id, chunk)
-            chunk = line
-        else:
-            chunk += line
-    if chunk:
-        send(chat_id, chunk)
+def format_neighbour_for_number(n: int, history: list[int]) -> str:
+    strong, stats = get_strong_neighbour(history)
+    g = get_neighbour(n)
+    s = stats[g]
+    if g != strong:
+        return (f"❌ <b>{n} من نيبر {g}</b>\n{format_neighbour_nums(g)}\n"
+                f"هذا مو النيبر القوي - النيبر القوي: <b>نيبر {strong} 🔥</b>\n{format_neighbour_nums(strong)}\n\n"
+                f"نيبر {g}: {s['same']}/{s['total']} = {s['rate']:.1f}%")
+    top_dest, top_count, trans = get_top_destination(history, g)
+    msg = (f"✅ <b>{n} من النيبر القوي 🔥</b>\n"
+           f"<b>نيبر {g}:</b> {format_neighbour_nums(g)}\n"
+           f"📊 طاح {s['total']} مرة، رجع على نفسه {s['same']} مرة = {s['rate']:.1f}%\n\n")
+    if top_dest is not None:
+        msg += f"<b>بعد ما يطيح نيبر {g}، اكثر شي يروح لـ:</b>\n🔥 <b>نيبر {top_dest}</b> 👉 {top_count} مرة\n{format_neighbour_nums(top_dest)}\n\n<b>كل الوجهات:</b>"
+        for dest, cnt in trans:
+            msg += f"\nنيبر {dest}: {cnt} مرة"
+    return msg
 
 def parse_numbers(text: str) -> list[int]:
     normalized = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text).strip()
@@ -219,29 +228,35 @@ def send(chat_id: str, text: str) -> bool:
 
 def help_text() -> str:
     return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"✅ الفكرة: مربع واحد قوي بس\n"
-        f"البوت يحسب من اخر {WINDOW} لفة اي مربع يرجع على نفسه اكثر\n"
-        f"صغير / وسط / كبير - واحد بس هو القوي 🔥\n\n"
-        f"اذا طاح رقم من المربع القوي 👉 يقول لك بس الارقام اللي في نفس المربع اللي ما راح لها\n"
-        f"اذا طاح رقم من مربع مو قوي 👉 يقول لك هذا مو مربع قوي ويسكت\n\n"
-        f"مثال: طاح 7 (صغير قوي) 👉 7 ما راح لـ: 1 - 2 - 4 - 5 - 6 - 7 - 8 - 10 - 11 - 12\n\n"
+        f"✅ الفكرة: نيبر واحد قوي بس\n"
+        f"البوت يقسم العجلة من الصفر، كل نيبر 5 ارقام\n"
+        f"نيبر 1: 0 - 32 - 15 - 19 - 4\n"
+        f"نيبر 2: 21 - 2 - 25 - 17 - 34\n"
+        f"نيبر 3: 6 - 27 - 13 - 36 - 11\n"
+        f"نيبر 4: 30 - 8 - 23 - 10 - 5\n"
+        f"نيبر 5: 24 - 16 - 33 - 1 - 20\n"
+        f"نيبر 6: 14 - 31 - 9 - 22 - 18\n"
+        f"نيبر 7: 29 - 7 - 28 - 12 - 35\n"
+        f"نيبر 8: 3 - 26\n\n"
+        f"من اخر {WINDOW} لفة، يحسب اي نيبر يرجع على نفسه اكثر = النيبر القوي 🔥\n"
+        f"وبعد ما يطيح النيبر القوي، يقول لك وين يروح اكثر شي\n\n"
         f"🟢 علامة خضرا: ارسل الرقم مع x مثال: 28x\n\n"
         f"1) أرسل السجل كاملاً ({WINDOW} لفة)\n"
         f"2) بعدها كل لفة كرقم واحد\n"
-        f"3) /all = بس ارقام المربع القوي واللي ما راح لها\n"
-        f"4) /went 7 = بس 7 اذا كان من المربع القوي\n"
-        f"5) /strong = شنو المربع القوي الحين\n\n/start /all /strong /help")
+        f"3) /all = النيبر القوي + وين يروح اكثر شي\n"
+        f"4) /went 14 = شنو نيبر 14 ووين يروح\n"
+        f"5) /strong = شنو النيبر القوي الحين\n\n/start /all /strong /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
     dz = get_dozen(green_num); dz_name = get_dozen_name(dz) if dz != 0 else "صفر"; dz_ex = get_dozen_range(dz) if dz != 0 else ""
-    send(chat_id, f"🟢🟢🟢🟢🟢🟢🟢🟢\n<b>{mention}تنبيه علامة خضرا!</b>\n🟢🟢🟢🟢🟢🟢🟢🟢\n\n{format_number_with_line(green_num)}\n\n📍 <b>الرقم:</b> {green_num} عليه علامة خضرا 100x\n📦 <b>دزينته:</b> الدزينة {dz_name} ({dz_ex})\n\n👉 <b>انتبه! العلامة الخضرا طاحت على {green_num}</b>\n{mention}")
+    g = get_neighbour(green_num)
+    send(chat_id, f"🟢🟢🟢🟢🟢🟢🟢🟢\n<b>{mention}تنبيه علامة خضرا!</b>\n🟢🟢🟢🟢🟢🟢🟢🟢\n\n{format_number_with_line(green_num)}\n\n📍 <b>الرقم:</b> {green_num} عليه علامة خضرا 100x\n📦 <b>دزينته:</b> الدزينة {dz_name} ({dz_ex})\n🧭 <b>نيبره:</b> نيبر {g} - {format_neighbour_nums(g)}\n\n👉 <b>انتبه! العلامة الخضرا طاحت على {green_num}</b>\n{mention}")
 
 def handle_new_history(chat_id: str, numbers: list[int]) -> None:
     save_user(chat_id, history=numbers)
-    send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 {len(numbers)} لفة (يحسب من اخر {WINDOW})\n⏳ جاري حساب المربع القوي...")
+    send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 {len(numbers)} لفة (يحسب من اخر {WINDOW})\n⏳ جاري حساب النيبر القوي...")
     send(chat_id, format_strong_info(numbers))
-    send_all_strong_only(chat_id, numbers)
 
 def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = False) -> None:
     if not claim_update(update_id):
@@ -253,16 +268,16 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     if is_green: send_green_alert(chat_id, number)
     history = history_before + [number]
     save_user(chat_id, history=history)
-    strong, _ = get_strong_dozen(history_before)
-    d = get_dozen(number)
-    is_strong = (d == strong and d != 0)
-    msg = f"{format_number_with_line(number)}\n✅ {number} ({get_dozen_name(d)})"
+    strong, _ = get_strong_neighbour(history_before)
+    g = get_neighbour(number)
+    is_strong = (g == strong)
+    msg = f"{format_number_with_line(number)}\n✅ {number} (نيبر {g})"
     if is_strong:
-        msg += f"\n🔥 <b>هذا مربع قوي!</b>"
+        msg += f"\n🔥 <b>هذا النيبر القوي!</b>"
     else:
-        msg += f"\n❌ هذا مو مربع قوي - المربع القوي: {get_dozen_name(strong)}"
-    msg += f"\n\n{format_not_went(number, history_before)}"
-    msg += f"\n\n📩 لتشوف المربع القوي ارسل /strong"
+        msg += f"\n❌ هذا مو النيبر القوي - النيبر القوي: نيبر {strong}"
+    msg += f"\n\n{format_neighbour_for_number(number, history_before)}"
+    msg += f"\n\n📩 لتشوف النيبر القوي ارسل /strong"
     send(chat_id, msg)
 
 def process(message: dict[str, Any], update_id: str) -> None:
@@ -281,8 +296,8 @@ def process(message: dict[str, Any], update_id: str) -> None:
                 user = get_user(chat_id); history = json.loads(user["history"])
                 if len(history) < 10:
                     send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
-                send(chat_id, format_not_went(n, history)); return
-        send(chat_id, "استخدم: /went 7"); return
+                send(chat_id, format_neighbour_for_number(n, history)); return
+        send(chat_id, "استخدم: /went 14"); return
     user = get_user(chat_id); history = json.loads(user["history"])
     if text == "/strong":
         if len(history) < 10:
@@ -291,7 +306,7 @@ def process(message: dict[str, Any], update_id: str) -> None:
     if text == "/all" or text == "/status":
         if len(history) < 10:
             send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
-        send_all_strong_only(chat_id, history); return
+        send(chat_id, format_strong_info(history)); return
     greens = parse_green(text)
     try: numbers = parse_numbers(text)
     except ValueError as e: send(chat_id, f"⚠️ {BOT_VERSION}: {html.escape(str(e))}"); return
