@@ -1,17 +1,18 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V529 (صغير على صغير - وسط على وسط - كبير على كبير)."""
+"""Roulette bot — V530 (مربع واحد قوي + اللي ما راح لها)."""
 from __future__ import annotations
 import hmac, html, json, logging, os, re, secrets, sqlite3, time, unicodedata
 from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V529"
+BOT_VERSION = "V530"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
 PORT = int(os.getenv("PORT", "5000"))
 MENTION_USER = os.getenv("MENTION_USER", "").strip()
+WINDOW = 175
 
 app = Flask(__name__)
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -48,53 +49,89 @@ def get_dozen_range(d: int) -> str:
     if d == 2: return "13-24"
     if d == 3: return "25-36"
     return "0"
+def get_dozen_numbers(d: int) -> list[int]:
+    if d == 1: return list(range(1, 13))
+    if d == 2: return list(range(13, 25))
+    if d == 3: return list(range(25, 37))
+    return [0]
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
-# V529: صغير على صغير - وسط على وسط - كبير على كبير
-# ناخذ اخر 200 لفة، كل مرة طاح فيها N، شنو طاح بعده، بس اللي في نفس المربع
-def get_same_dozen_went_to(history: list[int], n: int):
-    h = history[-200:] if len(history) > 200 else history
+# V530: مربع واحد قوي بس + اللي ما راح لها
+def get_window(history: list[int]):
+    return history[-WINDOW:] if len(history) > WINDOW else history
+
+def get_dozen_stats(history: list[int]):
+    h = get_window(history)
+    stats = {}
+    for d in [1, 2, 3]:
+        total = 0; same = 0
+        for i in range(len(h) - 1):
+            if get_dozen(h[i]) == d:
+                total += 1
+                if get_dozen(h[i + 1]) == d:
+                    same += 1
+        rate = (same / total * 100) if total else 0
+        stats[d] = {"total": total, "same": same, "rate": rate}
+    return stats
+
+def get_strong_dozen(history: list[int]):
+    stats = get_dozen_stats(history)
+    # مربع واحد قوي بس: الاعلى نسبة رجوع على نفسه، واذا تعادل الاعلى عدد
+    strong = max([1, 2, 3], key=lambda d: (stats[d]["rate"], stats[d]["same"]))
+    return strong, stats
+
+def get_not_went_to(history: list[int], n: int):
+    h = get_window(history)
     d = get_dozen(n)
     went = set()
-    count = 0
     total_after = 0
     for i in range(len(h) - 1):
         if h[i] == n:
             total_after += 1
             nxt = h[i + 1]
-            # صفر ما له مربع، نعتبر صفر على صفر بس
-            if d == 0:
-                if nxt == 0:
-                    went.add(nxt)
-                    count += 1
-            else:
-                if get_dozen(nxt) == d:
-                    went.add(nxt)
-                    count += 1
-    return sorted(list(went)), count, total_after, d
+            if get_dozen(nxt) == d:
+                went.add(nxt)
+    all_same = get_dozen_numbers(d)
+    not_went = [x for x in all_same if x not in went]
+    return not_went, sorted(list(went)), total_after, d
 
-def format_same_dozen(n: int, history: list[int]) -> str:
-    went, count_same, total_after, d = get_same_dozen_went_to(history, n)
+def format_strong_info(history: list[int]) -> str:
+    strong, stats = get_strong_dozen(history)
+    lines = []
+    for d in [1, 2, 3]:
+        s = stats[d]
+        mark = " 🔥 القوي" if d == strong else ""
+        lines.append(f"{get_dozen_name(d)} ({get_dozen_range(d)}): {s['same']}/{s['total']} = {s['rate']:.1f}%{mark}")
+    return f"<b>المربع القوي (اخر {WINDOW} لفة): {get_dozen_name(strong)} ({get_dozen_range(strong)}) 🔥</b>\n" + "\n".join(lines)
+
+def format_not_went(n: int, history: list[int]) -> str:
+    strong, stats = get_strong_dozen(history)
+    d = get_dozen(n)
+    if d == 0:
+        return f"❌ 0 ما له مربع، ما فيه مربع قوي عليه"
+    if d != strong:
+        s = stats[d]
+        return f"❌ <b>{n} ({get_dozen_name(d)}) مو من المربع القوي</b>\nالمربع القوي الحين: <b>{get_dozen_name(strong)} ({get_dozen_range(strong)}) 🔥</b>\n{get_dozen_name(d)}: {s['same']}/{s['total']} = {s['rate']:.1f}%\n\n👉 البوت يقول اللي ما راح لها بس اذا الرقم من المربع القوي"
+    not_went, went, total_after, _ = get_not_went_to(history, n)
     if total_after == 0:
-        return f"❌ {n} للحين ما طاح ولا مرة في السجل"
-    d_name = get_dozen_name(d)
-    if not went:
-        return f"✅ <b>{n} ({d_name}) راح على {d_name}: 0 رقم</b>\n📊 طاح {n} {total_after} مرة، ولا مرة راح على نفس المربع"
-    return f"✅ <b>{n} ({d_name}) راح على {d_name} ({len(went)} رقم):</b>\n" + " - ".join(map(str, went)) + f"\n📊 طاح {n} {total_after} مرة، وراح على نفس المربع {count_same} مرة"
+        return f"❌ {n} للحين ما طاح ولا مرة في اخر {WINDOW} لفة"
+    if not not_went:
+        return f"✅ <b>{n} ({get_dozen_name(d)}) - مربع قوي 🔥</b>\nراح لكل ارقام نفس المربع، ما بقى ولا رقم ما راح له"
+    return f"✅ <b>{n} ({get_dozen_name(d)}) - مربع قوي 🔥</b>\n<b>الارقام اللي ما راح لها {n} من نفس المربع ({len(not_went)} رقم):</b>\n" + " - ".join(map(str, not_went)) + f"\n\n📊 {n} راح على نفس المربع لـ: {' - '.join(map(str, went)) if went else 'ولا رقم'}\n📊 طاح {n} {total_after} مرة خلال اخر {WINDOW} لفة"
 
-def send_all_same_dozen(chat_id: str, history: list[int]):
-    send(chat_id, f"<b>{BOT_VERSION} — صغير على صغير - وسط على وسط - كبير على كبير (اخر 200 لفة)</b>\n📚 {len(history)} لفة\n")
+def send_all_strong_only(chat_id: str, history: list[int]):
+    strong, stats = get_strong_dozen(history)
+    send(chat_id, f"{format_strong_info(history)}\n📚 {len(get_window(history))} لفة\n\n<b>بس المربع القوي ({get_dozen_name(strong)}):</b>")
     chunk = ""
-    for n in range(0, 37):
-        went, count_same, total_after, d = get_same_dozen_went_to(history, n)
-        d_name = get_dozen_name(d)
+    for n in get_dozen_numbers(strong):
+        not_went, went, total_after, _ = get_not_went_to(history, n)
         if total_after == 0:
-            line = f"\n<b>{n} ({d_name})</b>: ما طاح ولا مرة\n"
-        elif not went:
-            line = f"\n<b>{n} ({d_name}) راح على {d_name}: 0 رقم</b>\n"
+            line = f"\n<b>{n}</b>: ما طاح ولا مرة\n"
+        elif not not_went:
+            line = f"\n<b>{n}</b>: راح لكل ارقام المربع\n"
         else:
-            line = f"\n<b>{n} ({d_name}) راح على {d_name} ({len(went)}):</b>\n" + " - ".join(map(str, went)) + "\n"
+            line = f"\n<b>{n} ما راح لـ ({len(not_went)}):</b>\n" + " - ".join(map(str, not_went)) + "\n"
         if len(chunk) + len(line) > 3500:
             send(chat_id, chunk)
             chunk = line
@@ -182,19 +219,18 @@ def send(chat_id: str, text: str) -> bool:
 
 def help_text() -> str:
     return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"✅ الفكرة الجديدة:\n"
-        f"صغير (1-12) 👉 صغير بس\n"
-        f"وسط (13-24) 👉 وسط بس\n"
-        f"كبير (25-36) 👉 كبير بس\n"
-        f"خلال اخر 200 لفة\n\n"
-        f"مثال: طاح 7 (صغير) 👉 7 راح على الصغير: ...\n"
-        f"مثال: طاح 20 (وسط) 👉 20 راح على الوسط: ...\n"
-        f"مثال: طاح 30 (كبير) 👉 30 راح على الكبير: ...\n\n"
+        f"✅ الفكرة: مربع واحد قوي بس\n"
+        f"البوت يحسب من اخر {WINDOW} لفة اي مربع يرجع على نفسه اكثر\n"
+        f"صغير / وسط / كبير - واحد بس هو القوي 🔥\n\n"
+        f"اذا طاح رقم من المربع القوي 👉 يقول لك بس الارقام اللي في نفس المربع اللي ما راح لها\n"
+        f"اذا طاح رقم من مربع مو قوي 👉 يقول لك هذا مو مربع قوي ويسكت\n\n"
+        f"مثال: طاح 7 (صغير قوي) 👉 7 ما راح لـ: 1 - 2 - 4 - 5 - 6 - 7 - 8 - 10 - 11 - 12\n\n"
         f"🟢 علامة خضرا: ارسل الرقم مع x مثال: 28x\n\n"
-        f"1) أرسل السجل كاملاً (200 لفة)\n"
+        f"1) أرسل السجل كاملاً ({WINDOW} لفة)\n"
         f"2) بعدها كل لفة كرقم واحد\n"
-        f"3) /all = كل الارقام صغير على صغير ووسط على وسط وكبير على كبير\n"
-        f"4) /went 7 = بس 7 وين راح على نفس المربع\n\n/start /all /help")
+        f"3) /all = بس ارقام المربع القوي واللي ما راح لها\n"
+        f"4) /went 7 = بس 7 اذا كان من المربع القوي\n"
+        f"5) /strong = شنو المربع القوي الحين\n\n/start /all /strong /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -203,8 +239,9 @@ def send_green_alert(chat_id: str, green_num: int):
 
 def handle_new_history(chat_id: str, numbers: list[int]) -> None:
     save_user(chat_id, history=numbers)
-    send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 {len(numbers)} لفة\n⏳ جاري حساب صغير على صغير ووسط على وسط وكبير على كبير...")
-    send_all_same_dozen(chat_id, numbers)
+    send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 {len(numbers)} لفة (يحسب من اخر {WINDOW})\n⏳ جاري حساب المربع القوي...")
+    send(chat_id, format_strong_info(numbers))
+    send_all_strong_only(chat_id, numbers)
 
 def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = False) -> None:
     if not claim_update(update_id):
@@ -216,9 +253,16 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     if is_green: send_green_alert(chat_id, number)
     history = history_before + [number]
     save_user(chat_id, history=history)
-    msg = f"{format_number_with_line(number)}\n✅ {number} ({get_dozen_name(get_dozen(number))})"
-    msg += f"\n\n{format_same_dozen(number, history_before)}"
-    msg += f"\n\n📩 لتشوف كل الارقام ارسل /all"
+    strong, _ = get_strong_dozen(history_before)
+    d = get_dozen(number)
+    is_strong = (d == strong and d != 0)
+    msg = f"{format_number_with_line(number)}\n✅ {number} ({get_dozen_name(d)})"
+    if is_strong:
+        msg += f"\n🔥 <b>هذا مربع قوي!</b>"
+    else:
+        msg += f"\n❌ هذا مو مربع قوي - المربع القوي: {get_dozen_name(strong)}"
+    msg += f"\n\n{format_not_went(number, history_before)}"
+    msg += f"\n\n📩 لتشوف المربع القوي ارسل /strong"
     send(chat_id, msg)
 
 def process(message: dict[str, Any], update_id: str) -> None:
@@ -237,13 +281,17 @@ def process(message: dict[str, Any], update_id: str) -> None:
                 user = get_user(chat_id); history = json.loads(user["history"])
                 if len(history) < 10:
                     send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
-                send(chat_id, format_same_dozen(n, history)); return
+                send(chat_id, format_not_went(n, history)); return
         send(chat_id, "استخدم: /went 7"); return
     user = get_user(chat_id); history = json.loads(user["history"])
+    if text == "/strong":
+        if len(history) < 10:
+            send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
+        send(chat_id, format_strong_info(history)); return
     if text == "/all" or text == "/status":
         if len(history) < 10:
             send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
-        send_all_same_dozen(chat_id, history); return
+        send_all_strong_only(chat_id, history); return
     greens = parse_green(text)
     try: numbers = parse_numbers(text)
     except ValueError as e: send(chat_id, f"⚠️ {BOT_VERSION}: {html.escape(str(e))}"); return
