@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V528 (وين راح)."""
+"""Roulette bot — V529 (صغير على صغير - وسط على وسط - كبير على كبير)."""
 from __future__ import annotations
 import hmac, html, json, logging, os, re, secrets, sqlite3, time, unicodedata
 from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V528"
+BOT_VERSION = "V529"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -51,33 +51,50 @@ def get_dozen_range(d: int) -> str:
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
-# V528: وين راح - اللي بعده
-# ناخذ اخر 300 لفة، كل مرة طاح فيها N، شنو طاح بعده
-def get_went_to(history: list[int], n: int):
-    h = history[-300:] if len(history) > 300 else history
+# V529: صغير على صغير - وسط على وسط - كبير على كبير
+# ناخذ اخر 200 لفة، كل مرة طاح فيها N، شنو طاح بعده، بس اللي في نفس المربع
+def get_same_dozen_went_to(history: list[int], n: int):
+    h = history[-200:] if len(history) > 200 else history
+    d = get_dozen(n)
     went = set()
     count = 0
+    total_after = 0
     for i in range(len(h) - 1):
         if h[i] == n:
-            went.add(h[i + 1])
-            count += 1
-    return sorted(list(went)), count
+            total_after += 1
+            nxt = h[i + 1]
+            # صفر ما له مربع، نعتبر صفر على صفر بس
+            if d == 0:
+                if nxt == 0:
+                    went.add(nxt)
+                    count += 1
+            else:
+                if get_dozen(nxt) == d:
+                    went.add(nxt)
+                    count += 1
+    return sorted(list(went)), count, total_after, d
 
-def format_went_to(n: int, history: list[int]) -> str:
-    went, count = get_went_to(history, n)
-    if count == 0:
+def format_same_dozen(n: int, history: list[int]) -> str:
+    went, count_same, total_after, d = get_same_dozen_went_to(history, n)
+    if total_after == 0:
         return f"❌ {n} للحين ما طاح ولا مرة في السجل"
-    return f"✅ <b>{n} راح لـ ({len(went)} رقم):</b>\n" + " - ".join(map(str, went)) + f"\n📊 طاح {n} {count} مرة خلال 300 لفة"
+    d_name = get_dozen_name(d)
+    if not went:
+        return f"✅ <b>{n} ({d_name}) راح على {d_name}: 0 رقم</b>\n📊 طاح {n} {total_after} مرة، ولا مرة راح على نفس المربع"
+    return f"✅ <b>{n} ({d_name}) راح على {d_name} ({len(went)} رقم):</b>\n" + " - ".join(map(str, went)) + f"\n📊 طاح {n} {total_after} مرة، وراح على نفس المربع {count_same} مرة"
 
-def send_all_went_to(chat_id: str, history: list[int]):
-    send(chat_id, f"<b>{BOT_VERSION} — كل الارقام وين راحوا (اخر 300 لفة)</b>\n📚 {len(history)} لفة\n")
+def send_all_same_dozen(chat_id: str, history: list[int]):
+    send(chat_id, f"<b>{BOT_VERSION} — صغير على صغير - وسط على وسط - كبير على كبير (اخر 200 لفة)</b>\n📚 {len(history)} لفة\n")
     chunk = ""
     for n in range(0, 37):
-        went, count = get_went_to(history, n)
-        if count == 0:
-            line = f"\n<b>{n}</b>: ما طاح ولا مرة\n"
+        went, count_same, total_after, d = get_same_dozen_went_to(history, n)
+        d_name = get_dozen_name(d)
+        if total_after == 0:
+            line = f"\n<b>{n} ({d_name})</b>: ما طاح ولا مرة\n"
+        elif not went:
+            line = f"\n<b>{n} ({d_name}) راح على {d_name}: 0 رقم</b>\n"
         else:
-            line = f"\n<b>{n} راح لـ ({len(went)}):</b>\n" + " - ".join(map(str, went)) + "\n"
+            line = f"\n<b>{n} ({d_name}) راح على {d_name} ({len(went)}):</b>\n" + " - ".join(map(str, went)) + "\n"
         if len(chunk) + len(line) > 3500:
             send(chat_id, chunk)
             chunk = line
@@ -165,13 +182,19 @@ def send(chat_id: str, text: str) -> bool:
 
 def help_text() -> str:
     return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"✅ الفكرة: اذا طاح رقم، وين راح؟\n"
-        f"مثال: طاح 9 👉 9 راح لـ 7 ارقام: 8 - 9 - 13 - 18 - 22 - 25 - 31\n\n"
+        f"✅ الفكرة الجديدة:\n"
+        f"صغير (1-12) 👉 صغير بس\n"
+        f"وسط (13-24) 👉 وسط بس\n"
+        f"كبير (25-36) 👉 كبير بس\n"
+        f"خلال اخر 200 لفة\n\n"
+        f"مثال: طاح 7 (صغير) 👉 7 راح على الصغير: ...\n"
+        f"مثال: طاح 20 (وسط) 👉 20 راح على الوسط: ...\n"
+        f"مثال: طاح 30 (كبير) 👉 30 راح على الكبير: ...\n\n"
         f"🟢 علامة خضرا: ارسل الرقم مع x مثال: 28x\n\n"
-        f"1) أرسل السجل كاملاً (300 لفة) 👉 يرسل لك كل الارقام وين راحوا\n"
-        f"2) بعدها كل لفة كرقم واحد 👉 يقول لك هالرقم وين راح\n"
-        f"3) /all = كل الارقام وين راحوا\n"
-        f"4) /went 9 = بس 9 وين راح\n\n/start /all /help")
+        f"1) أرسل السجل كاملاً (200 لفة)\n"
+        f"2) بعدها كل لفة كرقم واحد\n"
+        f"3) /all = كل الارقام صغير على صغير ووسط على وسط وكبير على كبير\n"
+        f"4) /went 7 = بس 7 وين راح على نفس المربع\n\n/start /all /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -180,8 +203,8 @@ def send_green_alert(chat_id: str, green_num: int):
 
 def handle_new_history(chat_id: str, numbers: list[int]) -> None:
     save_user(chat_id, history=numbers)
-    send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 {len(numbers)} لفة\n⏳ جاري حساب وين راح كل رقم...")
-    send_all_went_to(chat_id, numbers)
+    send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 {len(numbers)} لفة\n⏳ جاري حساب صغير على صغير ووسط على وسط وكبير على كبير...")
+    send_all_same_dozen(chat_id, numbers)
 
 def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = False) -> None:
     if not claim_update(update_id):
@@ -193,8 +216,8 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     if is_green: send_green_alert(chat_id, number)
     history = history_before + [number]
     save_user(chat_id, history=history)
-    msg = f"{format_number_with_line(number)}\n✅ {number}"
-    msg += f"\n\n{format_went_to(number, history_before)}"
+    msg = f"{format_number_with_line(number)}\n✅ {number} ({get_dozen_name(get_dozen(number))})"
+    msg += f"\n\n{format_same_dozen(number, history_before)}"
     msg += f"\n\n📩 لتشوف كل الارقام ارسل /all"
     send(chat_id, msg)
 
@@ -214,13 +237,13 @@ def process(message: dict[str, Any], update_id: str) -> None:
                 user = get_user(chat_id); history = json.loads(user["history"])
                 if len(history) < 10:
                     send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
-                send(chat_id, format_went_to(n, history)); return
-        send(chat_id, "استخدم: /went 9"); return
+                send(chat_id, format_same_dozen(n, history)); return
+        send(chat_id, "استخدم: /went 7"); return
     user = get_user(chat_id); history = json.loads(user["history"])
     if text == "/all" or text == "/status":
         if len(history) < 10:
             send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
-        send_all_went_to(chat_id, history); return
+        send_all_same_dozen(chat_id, history); return
     greens = parse_green(text)
     try: numbers = parse_numbers(text)
     except ValueError as e: send(chat_id, f"⚠️ {BOT_VERSION}: {html.escape(str(e))}"); return
