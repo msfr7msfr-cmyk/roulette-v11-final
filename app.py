@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V522 (اخوان 77 - 88 - 99)."""
+"""Roulette bot — V523 (اخوان 77-88-99 + ما راح لها)."""
 from __future__ import annotations
 import hmac, html, json, logging, os, re, secrets, sqlite3, time, unicodedata
 from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V522"
+BOT_VERSION = "V523"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -33,7 +33,6 @@ BROTHER_77_SET = set(BROTHER_77)
 BROTHER_88_SET = set(BROTHER_88)
 BROTHER_99_SET = set(BROTHER_99)
 BROTHERS_SET = set(BROTHERS)
-BROTHER_NAMES = {77: BROTHER_77, 88: BROTHER_88, 99: BROTHER_99}
 BROTHER_SETS = {77: BROTHER_77_SET, 88: BROTHER_88_SET, 99: BROTHER_99_SET}
 
 ENEMIES = {
@@ -83,8 +82,28 @@ def get_group_name(n: int) -> str:
         if n in v: return f"عدو {k}"
     return "صفر"
 
-# V522: كل اخوان بروحه - 77 و 88 و 99
-# streaks[k] = {77: x, 88: y, 99: z}
+# V523: ما راح لها فقط
+# ناخذ اخر 300 لفة، نشوف وين راح الرقم، والباقي هو اللي ما راح له
+def get_never_went_to(history: list[int], n: int):
+    h = history[-300:] if len(history) > 300 else history
+    went = set()
+    count = 0
+    for i in range(len(h) - 1):
+        if h[i] == n:
+            went.add(h[i + 1])
+            count += 1
+    never = [x for x in range(0, 37) if x not in went]
+    return never, went, count
+
+def format_never(n: int, history: list[int]) -> str:
+    never, went, count = get_never_went_to(history, n)
+    if count == 0:
+        return f"❌ {n} للحين ما طاح ولا مرة في السجل"
+    lines = [f"🚫 <b>{n} ما راح لـ ({len(never)} رقم):</b>"]
+    lines.append(" - ".join(map(str, never)))
+    lines.append(f"📊 طاح {n} قبل كذا {count} مرة، وراح لـ {len(went)} رقم بس")
+    return "\n".join(lines)
+
 def get_streaks(history: list[int]):
     streaks = {}
     for k, s in ENEMIES_SET.items():
@@ -197,13 +216,11 @@ def help_text() -> str:
         f"⚔️ عدو 4: 26 - 29 - 32 - 35\n"
         f"⚔️ عدو 5: 15 - 18 - 21 - 24\n"
         f"⚔️ عدو 6: 3 - 6 - 9 - 12\n\n"
-        f"🎯 كل اخوان بروحه - 77 و 88 و 99\n"
-        f"🎯 طاح وخرج ولم يذهب لاخوان 77 👉 يزيد عداد 77 بس\n"
-        f"🎯 طاح وخرج ولم يذهب لاخوان 88 👉 يزيد عداد 88 بس\n"
-        f"🎯 طاح وخرج ولم يذهب لاخوان 99 👉 يزيد عداد 99 بس\n"
+        f"🚫 ما راح لها: اذا طاح 20، البوت يقول بس الارقام اللي 20 ما راح لها\n"
+        f"📩 لمعرفة اي رقم: ارسل /nogo 20\n"
         f"🚨 بعد 10 كل الرسايل كبيره\n\n"
         f"🟢 علامة خضرا: ارسل الرقم مع x مثال: 28x\n\n"
-        f"1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = وضع الأعداء\n\n/start /status /help")
+        f"1) أرسل السجل كاملاً\n2) بعدها كل لفة كرقم واحد\n3) /status = وضع الأعداء\n4) /nogo 20 = وين ما راح 20\n\n/start /status /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -226,6 +243,10 @@ def handle_new_history(chat_id: str, numbers: list[int]) -> None:
             lines.append("")
     else:
         lines.append("✅ ما في عدو وصل 10")
+    # اخر رقم طاح - وين ما راح
+    if numbers:
+        lines.append("")
+        lines.append(format_never(numbers[-1], numbers))
     send(chat_id, "\n".join(lines))
 
 def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = False) -> None:
@@ -269,6 +290,9 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     else:
         msg += f"\n{prev_num} 👉 {number} = اللفة اللي قبلها كانت {prev_group}"
 
+    # V523: بس اللي ما راح لها - للرقم اللي طاح الحين
+    msg += f"\n\n{format_never(number, history_before)}"
+
     active = []
     for k in range(1, 7):
         for b in [77, 88, 99]:
@@ -291,6 +315,9 @@ def handle_status(chat_id: str, history: list[int]) -> None:
         for b in [77, 88, 99]:
             s = streaks[k][b]
             lines.append(f"  👉 اخوان {b} = {s} {'🚨' if s >= NEED else ''}")
+    if history:
+        lines.append("")
+        lines.append(format_never(history[-1], history))
     send(chat_id, "\n".join(lines))
 
 def process(message: dict[str, Any], update_id: str) -> None:
@@ -301,6 +328,17 @@ def process(message: dict[str, Any], update_id: str) -> None:
     if text in ("/start", "/help"):
         if text == "/start": reset_user(chat_id)
         send(chat_id, help_text()); return
+    # /nogo 20
+    if text.lower().startswith("/nogo"):
+        parts = text.split()
+        if len(parts) == 2 and parts[1].isdigit():
+            n = int(parts[1])
+            if 0 <= n <= 36:
+                user = get_user(chat_id); history = json.loads(user["history"])
+                if len(history) < 10:
+                    send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
+                send(chat_id, format_never(n, history)); return
+        send(chat_id, "استخدم: /nogo 20"); return
     user = get_user(chat_id); history = json.loads(user["history"])
     if text == "/status": handle_status(chat_id, history); return
     greens = parse_green(text)
