@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V534 (كل الأعمدة + رقم كل عمود فوقه وجنبه)."""
+"""Roulette bot — V535 (خفيف - صفحة صغيرة)."""
 from __future__ import annotations
 import hmac, html, json, logging, os, re, secrets, sqlite3, time, unicodedata
 from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V534-COLS"
+BOT_VERSION = "V535-LIGHT"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -22,21 +22,17 @@ HTTP = requests.Session()
 RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
 BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33, 35}
 
-# ===== الأعمدة الثلاثة + أرقامها =====
 COLS = {
     1: {1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34},
     2: {2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35},
     3: {3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36},
 }
-COL_NUMS = {
-    1: "1 - 4 - 7 - 10 - 13 - 16 - 19 - 22 - 25 - 28 - 31 - 34",
-    2: "2 - 5 - 8 - 11 - 14 - 17 - 20 - 23 - 26 - 29 - 32 - 35",
-    3: "3 - 6 - 9 - 12 - 15 - 18 - 21 - 24 - 27 - 30 - 33 - 36",
-}
-COL_LABEL = {
-    1: "عمود 1 [1,4,7,10,13,16,19,22,25,28,31,34]",
-    2: "عمود 2 [2,5,8,11,14,17,20,23,26,29,32,35]",
-    3: "عمود 3 [3,6,9,12,15,18,21,24,27,30,33,36]",
+# مختصر فوق كل عمود - بس أول 3 أرقام عشان تعرف العمود بسرعة
+COL_SHORT = {1: "1,4,7..", 2: "2,5,8..", 3: "3,6,9.."}
+COL_FULL = {
+    1: "1-4-7-10-13-16-19-22-25-28-31-34",
+    2: "2-5-8-11-14-17-20-23-26-29-32-35",
+    3: "3-6-9-12-15-18-21-24-27-30-33-36",
 }
 
 def get_color(n: int):
@@ -44,13 +40,9 @@ def get_color(n: int):
     if n in BLACK_NUMBERS: return "BLACK"
     return "ZERO"
 def get_color_ar(c: str) -> str:
-    if c == "RED": return "🔴 أحمر"
-    if c == "BLACK": return "⚫ أسود"
-    return "🟢 صفر"
-def get_color_line(n: int) -> str:
-    if n in RED_NUMBERS: return "🔴🔴🔴🔴🔴🔴🔴🔴"
-    if n in BLACK_NUMBERS: return "⚫⚫⚫⚫⚫⚫⚫⚫"
-    return "🟢🟢🟢🟢🟢🟢🟢🟢"
+    if c == "RED": return "🔴"
+    if c == "BLACK": return "⚫"
+    return "🟢"
 def get_dozen(n: int) -> int:
     if n == 0: return 0
     if 1 <= n <= 12: return 1
@@ -61,17 +53,6 @@ def get_dozen_name(d: int) -> str:
     if d == 2: return "وسط"
     if d == 3: return "كبير"
     return "صفر"
-def get_dozen_range(d: int) -> str:
-    if d == 1: return "1-12"
-    if d == 2: return "13-24"
-    if d == 3: return "25-36"
-    return "0"
-def format_number_with_line(n: int) -> str:
-    return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
-def get_column(n: int) -> int:
-    for c, s in COLS.items():
-        if n in s: return c
-    return 0
 
 def get_window(history: list[int]):
     return history[-WINDOW:] if len(history) > WINDOW else history
@@ -98,39 +79,28 @@ def get_col_stats(history: list[int], col: int):
     return {"cur": cur_gap, "longest": longest, "dist": dist, "hits": hits, "total": len(h)}
 
 def get_signal(cur: int) -> str:
-    if cur >= 4 and cur <= 6: return "🎯 العب"
-    if cur > 6: return "🔥 العب - طويل"
-    return "⏳ انتظر"
+    if cur >= 4: return "🎯 العب"
+    return "⏳"
 
+# ===== الصفحة الصغيرة الخفيفة =====
 def format_all_cols(history: list[int]) -> str:
     s1 = get_col_stats(history, 1)
     s2 = get_col_stats(history, 2)
     s3 = get_col_stats(history, 3)
     total = s1["total"]
-    msg = f"<b>📊 كل الأعمدة (اخر {WINDOW} لفة) - صفحة وحدة</b>\n\n"
-    # كل عمود فوقه رقمه
-    msg += "<b>--- عمود 1 ---</b>\n"
-    msg += f"{COL_NUMS[1]}\n"
-    msg += f"طاح: {s1['hits']}/{total} | غياب الآن: {s1['cur']} | أطول غياب: {s1['longest']} | {get_signal(s1['cur'])}\n\n"
-    msg += "<b>--- عمود 2 ---</b>\n"
-    msg += f"{COL_NUMS[2]}\n"
-    msg += f"طاح: {s2['hits']}/{total} | غياب الآن: {s2['cur']} | أطول غياب: {s2['longest']} | {get_signal(s2['cur'])}\n\n"
-    msg += "<b>--- عمود 3 ---</b>\n"
-    msg += f"{COL_NUMS[3]}\n"
-    msg += f"طاح: {s3['hits']}/{total} | غياب الآن: {s3['cur']} | أطول غياب: {s3['longest']} | {get_signal(s3['cur'])}\n\n"
-    msg += "<b>توزيع الغيابات جنب بعض:</b>\n"
-    msg += f"<b>غياب | {COL_LABEL[1]} | {COL_LABEL[2]} | {COL_LABEL[3]}</b>\n"
+    msg = f"📊 {total} لفة\n"
+    msg += f"ع1 [{COL_SHORT[1]}] {s1['hits']} | غ {s1['cur']} | ط {s1['longest']} {get_signal(s1['cur'])}\n"
+    msg += f"ع2 [{COL_SHORT[2]}] {s2['hits']} | غ {s2['cur']} | ط {s2['longest']} {get_signal(s2['cur'])}\n"
+    msg += f"ع3 [{COL_SHORT[3]}] {s3['hits']} | غ {s3['cur']} | ط {s3['longest']} {get_signal(s3['cur'])}\n"
+    msg += "---\n"
     for k in [4,5,6,7,8,9,10]:
-        msg += f"غياب {k} | {s1['dist'][k]} | {s2['dist'][k]} | {s3['dist'][k]}\n"
-    msg += "\n"
-    best = []
-    for c, s in [(1,s1),(2,s2),(3,s3)]:
-        if s["cur"] >= 4:
-            best.append(f"عمود {c} [{COL_NUMS[c]}] (غايب {s['cur']})")
+        msg += f"غ{k}: {s1['dist'][k]} | {s2['dist'][k]} | {s3['dist'][k]}\n"
+    msg += "---\n"
+    best = [f"ع{c}" for c, s in [(1,s1),(2,s2),(3,s3)] if s["cur"] >= 4]
     if best:
-        msg += f"🎯 <b>العب الآن:</b>\n" + "\n".join(best)
+        msg += f"🎯 العب: {' + '.join(best)}"
     else:
-        msg += "⏳ <b>انتظر - ما في عمود غايب 4 أو أكثر</b>"
+        msg += "⏳ انتظر"
     return msg
 
 def parse_numbers(text: str) -> list[int]:
@@ -211,36 +181,32 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"✅ الفكرة: كل الأعمدة جنب بعض - وكل عمود فوقه رقمه\n"
-        f"عمود 1: {COL_NUMS[1]}\n"
-        f"عمود 2: {COL_NUMS[2]}\n"
-        f"عمود 3: {COL_NUMS[3]}\n\n"
-        f"إذا غاب أي عمود 4 لفات أو أكثر = إشارة العب 🎯\n\n"
-        f"🟢 علامة خضرا: ارسل الرقم مع x مثال: 28x\n\n"
-        f"1) أرسل السجل كاملاً ({WINDOW} لفة)\n"
-        f"2) بعدها كل لفة كرقم واحد\n"
-        f"3) /cols = كل الأعمدة جنب بعض\n"
-        f"4) /all = كل الأعمدة جنب بعض\n\n/start /all /cols /help")
+    return (f"<b>{BOT_VERSION}</b>\n"
+        f"ع1: {COL_FULL[1]}\n"
+        f"ع2: {COL_FULL[2]}\n"
+        f"ع3: {COL_FULL[3]}\n"
+        f"غ = غياب الآن | ط = أطول غياب\n"
+        f"غ4: ع1 | ع2 | ع3\n"
+        f"مثال: غ4: 5 | 7 | 3 = ع1 غاب 4 خمس مرات\n"
+        f"🟢 28x = علامة خضرا\n"
+        f"/cols /all\n/start /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
-    dz = get_dozen(green_num); dz_name = get_dozen_name(dz) if dz != 0 else "صفر"; dz_ex = get_dozen_range(dz) if dz != 0 else ""
-    col = get_column(green_num)
-    if col:
-        col_txt = f"عمود {col} [{COL_NUMS[col]}]"
-    else:
-        col_txt = "صفر - مو عمود"
-    send(chat_id, f"🟢🟢🟢🟢🟢🟢🟢🟢\n<b>{mention}تنبيه علامة خضرا!</b>\n🟢🟢🟢🟢🟢🟢🟢🟢\n\n{format_number_with_line(green_num)}\n\n📍 <b>الرقم:</b> {green_num} عليه علامة خضرا 100x\n📦 <b>دزينته:</b> الدزينة {dz_name} ({dz_ex})\n📊 <b>عموده:</b> {col_txt}\n\n👉 <b>انتبه! العلامة الخضرا طاحت على {green_num}</b>\n{mention}")
+    col = 0
+    for c, s in COLS.items():
+        if green_num in s: col = c
+    col_txt = f"ع{col} [{COL_SHORT[col]}]" if col else "صفر"
+    send(chat_id, f"🟢 {mention}{green_num} 100x | {col_txt}")
 
 def handle_new_history(chat_id: str, numbers: list[int]) -> None:
     save_user(chat_id, history=numbers)
-    send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 {len(numbers)} لفة (يحسب من اخر {WINDOW})\n⏳ جاري حساب كل الأعمدة...")
+    send(chat_id, f"<b>{BOT_VERSION}</b> ✅ {len(numbers)} لفة")
     send(chat_id, format_all_cols(numbers))
 
 def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = False) -> None:
     if not claim_update(update_id):
-        send(chat_id, f"⚠️ {BOT_VERSION}: هذه الدورة سُجّلت مسبقاً."); return
+        send(chat_id, f"⚠️ {BOT_VERSION}: سُجّلت مسبقاً."); return
     user = get_user(chat_id)
     history_before = json.loads(user["history"])
     if len(history_before) < 10:
@@ -248,15 +214,15 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     if is_green: send_green_alert(chat_id, number)
     history = history_before + [number]
     save_user(chat_id, history=history)
-    col = get_column(number)
-    msg = f"{format_number_with_line(number)}\n✅ {number}"
+    col = 0
+    for c, s in COLS.items():
+        if number in s: col = c
+    head = f"{get_color_ar(get_color(number))} <b>{number}</b>"
     if col:
-        msg += f"\n📊 <b>هذا {COL_LABEL[col]}</b>"
+        head += f" = ع{col} [{COL_SHORT[col]}]"
     else:
-        msg += "\n📊 هذا صفر - مو عمود"
-    msg += f"\n\n{format_all_cols(history)}"
-    msg += f"\n\n📩 لتشوف كل الأعمدة ارسل /cols"
-    send(chat_id, msg)
+        head += " = صفر"
+    send(chat_id, f"{head}\n\n{format_all_cols(history)}")
 
 def process(message: dict[str, Any], update_id: str) -> None:
     chat = message.get("chat")
@@ -278,10 +244,10 @@ def process(message: dict[str, Any], update_id: str) -> None:
     if len(numbers) >= 10: handle_new_history(chat_id, numbers); return
     if len(numbers) == 1:
         if len(history) < 10:
-            send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً (10 أرقام أو أكثر)."); return
+            send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
         is_green = len(greens) > 0 and greens[0] == numbers[0]
         handle_spin(chat_id, update_id, numbers[0], is_green=is_green); return
-    send(chat_id, f"{BOT_VERSION}: أرسل رقماً واحداً، أو سجلاً كاملاً للبدء.")
+    send(chat_id, f"{BOT_VERSION}: رقم واحد أو سجل كامل.")
 
 @app.get("/")
 def home() -> tuple[str, int]: return f"ok {BOT_VERSION}", 200
