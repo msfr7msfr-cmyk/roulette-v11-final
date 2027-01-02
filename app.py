@@ -1,18 +1,18 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V537 (كل عمود صفحة بروحه)."""
+"""Roulette bot — V538 (300 لفة - كل عمود صفحة بروحه)."""
 from __future__ import annotations
 import hmac, html, json, logging, os, re, secrets, sqlite3, time, unicodedata
 from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V537-ONE"
+BOT_VERSION = "V538-300"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
 PORT = int(os.getenv("PORT", "5000"))
 MENTION_USER = os.getenv("MENTION_USER", "").strip()
-WINDOW = 175
+WINDOW = 300  # <-- 300 لفة
 
 app = Flask(__name__)
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -70,13 +70,12 @@ def get_col_stats(history: list[int], col: int):
 def green_mark(cur: int) -> str:
     return "🟢" if cur >= 4 else "⚪"
 
-# ===== صفحة عمود واحد بروحه =====
 def format_one_col(history: list[int], col: int) -> str:
     s = get_col_stats(history, col)
     g = green_mark(s["cur"])
     msg = f"{g} <b>عمود {col} بروحه</b> {g}\n"
     msg += f"{COL_FULL[col]}\n"
-    msg += f"📊 {s['total']} لفة\n"
+    msg += f"📊 {s['total']} لفة (من 300)\n"
     msg += f"طاح: {s['hits']} | غياب الآن: {s['cur']} | أطول غياب: {s['longest']}\n"
     msg += "---\n"
     for k in [4,5,6,7,8,9,10]:
@@ -89,7 +88,6 @@ def format_one_col(history: list[int], col: int) -> str:
     return msg
 
 def send_all_cols_separate(chat_id: str, history: list[int]):
-    # 3 صفحات - كل عمود بروحه
     send(chat_id, format_one_col(history, 1))
     send(chat_id, format_one_col(history, 2))
     send(chat_id, format_one_col(history, 3))
@@ -172,7 +170,7 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>{BOT_VERSION} - كل عمود صفحة بروحه</b>\n"
+    return (f"<b>{BOT_VERSION} - 300 لفة - كل عمود صفحة بروحه</b>\n"
         f"ع1: {COL_FULL[1]}\n"
         f"ع2: {COL_FULL[2]}\n"
         f"ع3: {COL_FULL[3]}\n"
@@ -215,7 +213,6 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     else:
         head += " = صفر"
     send(chat_id, head)
-    # 3 صفحات منفصلة
     send_all_cols_separate(chat_id, history)
 
 def process(message: dict[str, Any], update_id: str) -> None:
