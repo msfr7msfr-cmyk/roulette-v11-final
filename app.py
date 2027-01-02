@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V533 (كل الأعمدة جنب بعض - صفحة واحدة)."""
+"""Roulette bot — V534 (كل الأعمدة + رقم كل عمود فوقه وجنبه)."""
 from __future__ import annotations
 import hmac, html, json, logging, os, re, secrets, sqlite3, time, unicodedata
 from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V533-COLS"
+BOT_VERSION = "V534-COLS"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -22,7 +22,7 @@ HTTP = requests.Session()
 RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
 BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33, 35}
 
-# ===== الأعمدة الثلاثة =====
+# ===== الأعمدة الثلاثة + أرقامها =====
 COLS = {
     1: {1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34},
     2: {2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35},
@@ -32,6 +32,11 @@ COL_NUMS = {
     1: "1 - 4 - 7 - 10 - 13 - 16 - 19 - 22 - 25 - 28 - 31 - 34",
     2: "2 - 5 - 8 - 11 - 14 - 17 - 20 - 23 - 26 - 29 - 32 - 35",
     3: "3 - 6 - 9 - 12 - 15 - 18 - 21 - 24 - 27 - 30 - 33 - 36",
+}
+COL_LABEL = {
+    1: "عمود 1 [1,4,7,10,13,16,19,22,25,28,31,34]",
+    2: "عمود 2 [2,5,8,11,14,17,20,23,26,29,32,35]",
+    3: "عمود 3 [3,6,9,12,15,18,21,24,27,30,33,36]",
 }
 
 def get_color(n: int):
@@ -103,27 +108,27 @@ def format_all_cols(history: list[int]) -> str:
     s3 = get_col_stats(history, 3)
     total = s1["total"]
     msg = f"<b>📊 كل الأعمدة (اخر {WINDOW} لفة) - صفحة وحدة</b>\n\n"
-    # جدول جنب بعض
-    msg += "<b>العمود | طاح | غياب الآن | أطول غياب | إشارة</b>\n"
-    msg += f"عمود 1 | {s1['hits']}/{total} | {s1['cur']} | {s1['longest']} | {get_signal(s1['cur'])}\n"
-    msg += f"عمود 2 | {s2['hits']}/{total} | {s2['cur']} | {s2['longest']} | {get_signal(s2['cur'])}\n"
-    msg += f"عمود 3 | {s3['hits']}/{total} | {s3['cur']} | {s3['longest']} | {get_signal(s3['cur'])}\n\n"
+    # كل عمود فوقه رقمه
+    msg += "<b>--- عمود 1 ---</b>\n"
+    msg += f"{COL_NUMS[1]}\n"
+    msg += f"طاح: {s1['hits']}/{total} | غياب الآن: {s1['cur']} | أطول غياب: {s1['longest']} | {get_signal(s1['cur'])}\n\n"
+    msg += "<b>--- عمود 2 ---</b>\n"
+    msg += f"{COL_NUMS[2]}\n"
+    msg += f"طاح: {s2['hits']}/{total} | غياب الآن: {s2['cur']} | أطول غياب: {s2['longest']} | {get_signal(s2['cur'])}\n\n"
+    msg += "<b>--- عمود 3 ---</b>\n"
+    msg += f"{COL_NUMS[3]}\n"
+    msg += f"طاح: {s3['hits']}/{total} | غياب الآن: {s3['cur']} | أطول غياب: {s3['longest']} | {get_signal(s3['cur'])}\n\n"
     msg += "<b>توزيع الغيابات جنب بعض:</b>\n"
-    msg += "<b>غياب | عمود 1 | عمود 2 | عمود 3</b>\n"
+    msg += f"<b>غياب | {COL_LABEL[1]} | {COL_LABEL[2]} | {COL_LABEL[3]}</b>\n"
     for k in [4,5,6,7,8,9,10]:
         msg += f"غياب {k} | {s1['dist'][k]} | {s2['dist'][k]} | {s3['dist'][k]}\n"
     msg += "\n"
-    # أرقام الأعمدة
-    msg += f"<b>عمود 1:</b> {COL_NUMS[1]}\n"
-    msg += f"<b>عمود 2:</b> {COL_NUMS[2]}\n"
-    msg += f"<b>عمود 3:</b> {COL_NUMS[3]}\n\n"
-    # أفضل إشارة
     best = []
     for c, s in [(1,s1),(2,s2),(3,s3)]:
         if s["cur"] >= 4:
-            best.append(f"عمود {c} (غايب {s['cur']})")
+            best.append(f"عمود {c} [{COL_NUMS[c]}] (غايب {s['cur']})")
     if best:
-        msg += f"🎯 <b>العب الآن: {' + '.join(best)}</b>"
+        msg += f"🎯 <b>العب الآن:</b>\n" + "\n".join(best)
     else:
         msg += "⏳ <b>انتظر - ما في عمود غايب 4 أو أكثر</b>"
     return msg
@@ -207,10 +212,10 @@ def send(chat_id: str, text: str) -> bool:
 
 def help_text() -> str:
     return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"✅ الفكرة: كل الأعمدة جنب بعض - صفحة وحدة\n"
-        f"عمود 1: 1 - 4 - 7 - 10 - 13 - 16 - 19 - 22 - 25 - 28 - 31 - 34\n"
-        f"عمود 2: 2 - 5 - 8 - 11 - 14 - 17 - 20 - 23 - 26 - 29 - 32 - 35\n"
-        f"عمود 3: 3 - 6 - 9 - 12 - 15 - 18 - 21 - 24 - 27 - 30 - 33 - 36\n\n"
+        f"✅ الفكرة: كل الأعمدة جنب بعض - وكل عمود فوقه رقمه\n"
+        f"عمود 1: {COL_NUMS[1]}\n"
+        f"عمود 2: {COL_NUMS[2]}\n"
+        f"عمود 3: {COL_NUMS[3]}\n\n"
         f"إذا غاب أي عمود 4 لفات أو أكثر = إشارة العب 🎯\n\n"
         f"🟢 علامة خضرا: ارسل الرقم مع x مثال: 28x\n\n"
         f"1) أرسل السجل كاملاً ({WINDOW} لفة)\n"
@@ -222,7 +227,10 @@ def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
     dz = get_dozen(green_num); dz_name = get_dozen_name(dz) if dz != 0 else "صفر"; dz_ex = get_dozen_range(dz) if dz != 0 else ""
     col = get_column(green_num)
-    col_txt = f"عمود {col}" if col else "صفر - مو عمود"
+    if col:
+        col_txt = f"عمود {col} [{COL_NUMS[col]}]"
+    else:
+        col_txt = "صفر - مو عمود"
     send(chat_id, f"🟢🟢🟢🟢🟢🟢🟢🟢\n<b>{mention}تنبيه علامة خضرا!</b>\n🟢🟢🟢🟢🟢🟢🟢🟢\n\n{format_number_with_line(green_num)}\n\n📍 <b>الرقم:</b> {green_num} عليه علامة خضرا 100x\n📦 <b>دزينته:</b> الدزينة {dz_name} ({dz_ex})\n📊 <b>عموده:</b> {col_txt}\n\n👉 <b>انتبه! العلامة الخضرا طاحت على {green_num}</b>\n{mention}")
 
 def handle_new_history(chat_id: str, numbers: list[int]) -> None:
@@ -243,7 +251,7 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     col = get_column(number)
     msg = f"{format_number_with_line(number)}\n✅ {number}"
     if col:
-        msg += f"\n📊 <b>هذا عمود {col}</b>"
+        msg += f"\n📊 <b>هذا {COL_LABEL[col]}</b>"
     else:
         msg += "\n📊 هذا صفر - مو عمود"
     msg += f"\n\n{format_all_cols(history)}"
