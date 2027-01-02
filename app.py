@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V536 (كل عمود جنبه علامته الخضرا)."""
+"""Roulette bot — V537 (كل عمود صفحة بروحه)."""
 from __future__ import annotations
 import hmac, html, json, logging, os, re, secrets, sqlite3, time, unicodedata
 from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V536-GREEN"
+BOT_VERSION = "V537-ONE"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -27,12 +27,12 @@ COLS = {
     2: {2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35},
     3: {3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36},
 }
-COL_SHORT = {1: "1,4,7..", 2: "2,5,8..", 3: "3,6,9.."}
 COL_FULL = {
-    1: "1-4-7-10-13-16-19-22-25-28-31-34",
-    2: "2-5-8-11-14-17-20-23-26-29-32-35",
-    3: "3-6-9-12-15-18-21-24-27-30-33-36",
+    1: "1 - 4 - 7 - 10 - 13 - 16 - 19 - 22 - 25 - 28 - 31 - 34",
+    2: "2 - 5 - 8 - 11 - 14 - 17 - 20 - 23 - 26 - 29 - 32 - 35",
+    3: "3 - 6 - 9 - 12 - 15 - 18 - 21 - 24 - 27 - 30 - 33 - 36",
 }
+COL_SHORT = {1: "1,4,7..", 2: "2,5,8..", 3: "3,6,9.."}
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -42,11 +42,6 @@ def get_color_ar(c: str) -> str:
     if c == "RED": return "🔴"
     if c == "BLACK": return "⚫"
     return "🟢"
-def get_dozen(n: int) -> int:
-    if n == 0: return 0
-    if 1 <= n <= 12: return 1
-    if 13 <= n <= 24: return 2
-    return 3
 
 def get_window(history: list[int]):
     return history[-WINDOW:] if len(history) > WINDOW else history
@@ -72,30 +67,32 @@ def get_col_stats(history: list[int], col: int):
     hits = sum(1 for n in h if n in s)
     return {"cur": cur_gap, "longest": longest, "dist": dist, "hits": hits, "total": len(h)}
 
-# 🟢 = العب هذا العمود | ⚪ = انتظر
 def green_mark(cur: int) -> str:
     return "🟢" if cur >= 4 else "⚪"
 
-def format_all_cols(history: list[int]) -> str:
-    s1 = get_col_stats(history, 1)
-    s2 = get_col_stats(history, 2)
-    s3 = get_col_stats(history, 3)
-    total = s1["total"]
-    msg = f"📊 {total} لفة\n"
-    # كل عمود: فوقه اسمه + جنبه علامته الخضرا
-    msg += f"{green_mark(s1['cur'])} ع1 [{COL_SHORT[1]}] {s1['hits']} | غ {s1['cur']} | ط {s1['longest']} {green_mark(s1['cur'])}\n"
-    msg += f"{green_mark(s2['cur'])} ع2 [{COL_SHORT[2]}] {s2['hits']} | غ {s2['cur']} | ط {s2['longest']} {green_mark(s2['cur'])}\n"
-    msg += f"{green_mark(s3['cur'])} ع3 [{COL_SHORT[3]}] {s3['hits']} | غ {s3['cur']} | ط {s3['longest']} {green_mark(s3['cur'])}\n"
+# ===== صفحة عمود واحد بروحه =====
+def format_one_col(history: list[int], col: int) -> str:
+    s = get_col_stats(history, col)
+    g = green_mark(s["cur"])
+    msg = f"{g} <b>عمود {col} بروحه</b> {g}\n"
+    msg += f"{COL_FULL[col]}\n"
+    msg += f"📊 {s['total']} لفة\n"
+    msg += f"طاح: {s['hits']} | غياب الآن: {s['cur']} | أطول غياب: {s['longest']}\n"
     msg += "---\n"
     for k in [4,5,6,7,8,9,10]:
-        msg += f"غ{k}: {s1['dist'][k]} | {s2['dist'][k]} | {s3['dist'][k]}\n"
+        msg += f"غ{k}: {s['dist'][k]}\n"
     msg += "---\n"
-    best = [f"ع{c} 🟢" for c, s in [(1,s1),(2,s2),(3,s3)] if s["cur"] >= 4]
-    if best:
-        msg += f"🎯 العب: {' + '.join(best)}"
+    if s["cur"] >= 4:
+        msg += f"🎯 العب: عمود {col} {g}"
     else:
-        msg += "⚪ انتظر - ما في 🟢"
+        msg += f"{g} انتظر - عمود {col}"
     return msg
+
+def send_all_cols_separate(chat_id: str, history: list[int]):
+    # 3 صفحات - كل عمود بروحه
+    send(chat_id, format_one_col(history, 1))
+    send(chat_id, format_one_col(history, 2))
+    send(chat_id, format_one_col(history, 3))
 
 def parse_numbers(text: str) -> list[int]:
     normalized = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text).strip()
@@ -175,15 +172,16 @@ def send(chat_id: str, text: str) -> bool:
     except requests.RequestException: return False
 
 def help_text() -> str:
-    return (f"<b>{BOT_VERSION}</b>\n"
-        f"🟢 = العب هذا العمود | ⚪ = انتظر\n"
+    return (f"<b>{BOT_VERSION} - كل عمود صفحة بروحه</b>\n"
         f"ع1: {COL_FULL[1]}\n"
         f"ع2: {COL_FULL[2]}\n"
         f"ع3: {COL_FULL[3]}\n"
-        f"غ = غياب | ط = أطول غياب\n"
-        f"غ4: ع1 | ع2 | ع3\n"
-        f"🟢 28x = علامة خضرا\n"
-        f"/cols /all\n/start /help")
+        f"🟢 = العب | ⚪ = انتظر\n"
+        f"/col1 = عمود 1 بروحه\n"
+        f"/col2 = عمود 2 بروحه\n"
+        f"/col3 = عمود 3 بروحه\n"
+        f"/cols = 3 صفحات - كل عمود بروحه\n"
+        f"🟢 28x = علامة خضرا\n/start /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
@@ -196,7 +194,7 @@ def send_green_alert(chat_id: str, green_num: int):
 def handle_new_history(chat_id: str, numbers: list[int]) -> None:
     save_user(chat_id, history=numbers)
     send(chat_id, f"<b>{BOT_VERSION}</b> ✅ {len(numbers)} لفة")
-    send(chat_id, format_all_cols(numbers))
+    send_all_cols_separate(chat_id, numbers)
 
 def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = False) -> None:
     if not claim_update(update_id):
@@ -213,10 +211,12 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
         if number in s: col = c
     head = f"{get_color_ar(get_color(number))} <b>{number}</b>"
     if col:
-        head += f" = ع{col} [{COL_SHORT[col]}] {green_mark(get_col_stats(history, col)['cur'])}"
+        head += f" = ع{col} [{COL_SHORT[col]}]"
     else:
         head += " = صفر"
-    send(chat_id, f"{head}\n\n{format_all_cols(history)}")
+    send(chat_id, head)
+    # 3 صفحات منفصلة
+    send_all_cols_separate(chat_id, history)
 
 def process(message: dict[str, Any], update_id: str) -> None:
     chat = message.get("chat")
@@ -227,10 +227,22 @@ def process(message: dict[str, Any], update_id: str) -> None:
         if text == "/start": reset_user(chat_id)
         send(chat_id, help_text()); return
     user = get_user(chat_id); history = json.loads(user["history"])
-    if text in ("/cols", "/col3", "/all", "/status"):
+    if text == "/col1":
         if len(history) < 10:
             send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
-        send(chat_id, format_all_cols(history)); return
+        send(chat_id, format_one_col(history, 1)); return
+    if text == "/col2":
+        if len(history) < 10:
+            send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
+        send(chat_id, format_one_col(history, 2)); return
+    if text == "/col3":
+        if len(history) < 10:
+            send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
+        send(chat_id, format_one_col(history, 3)); return
+    if text in ("/cols", "/all", "/status"):
+        if len(history) < 10:
+            send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
+        send_all_cols_separate(chat_id, history); return
     greens = parse_green(text)
     try: numbers = parse_numbers(text)
     except ValueError as e: send(chat_id, f"⚠️ {BOT_VERSION}: {html.escape(str(e))}"); return
