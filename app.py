@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V535 (خفيف - صفحة صغيرة)."""
+"""Roulette bot — V536 (كل عمود جنبه علامته الخضرا)."""
 from __future__ import annotations
 import hmac, html, json, logging, os, re, secrets, sqlite3, time, unicodedata
 from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V535-LIGHT"
+BOT_VERSION = "V536-GREEN"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -27,7 +27,6 @@ COLS = {
     2: {2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35},
     3: {3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36},
 }
-# مختصر فوق كل عمود - بس أول 3 أرقام عشان تعرف العمود بسرعة
 COL_SHORT = {1: "1,4,7..", 2: "2,5,8..", 3: "3,6,9.."}
 COL_FULL = {
     1: "1-4-7-10-13-16-19-22-25-28-31-34",
@@ -48,11 +47,6 @@ def get_dozen(n: int) -> int:
     if 1 <= n <= 12: return 1
     if 13 <= n <= 24: return 2
     return 3
-def get_dozen_name(d: int) -> str:
-    if d == 1: return "صغير"
-    if d == 2: return "وسط"
-    if d == 3: return "كبير"
-    return "صفر"
 
 def get_window(history: list[int]):
     return history[-WINDOW:] if len(history) > WINDOW else history
@@ -78,29 +72,29 @@ def get_col_stats(history: list[int], col: int):
     hits = sum(1 for n in h if n in s)
     return {"cur": cur_gap, "longest": longest, "dist": dist, "hits": hits, "total": len(h)}
 
-def get_signal(cur: int) -> str:
-    if cur >= 4: return "🎯 العب"
-    return "⏳"
+# 🟢 = العب هذا العمود | ⚪ = انتظر
+def green_mark(cur: int) -> str:
+    return "🟢" if cur >= 4 else "⚪"
 
-# ===== الصفحة الصغيرة الخفيفة =====
 def format_all_cols(history: list[int]) -> str:
     s1 = get_col_stats(history, 1)
     s2 = get_col_stats(history, 2)
     s3 = get_col_stats(history, 3)
     total = s1["total"]
     msg = f"📊 {total} لفة\n"
-    msg += f"ع1 [{COL_SHORT[1]}] {s1['hits']} | غ {s1['cur']} | ط {s1['longest']} {get_signal(s1['cur'])}\n"
-    msg += f"ع2 [{COL_SHORT[2]}] {s2['hits']} | غ {s2['cur']} | ط {s2['longest']} {get_signal(s2['cur'])}\n"
-    msg += f"ع3 [{COL_SHORT[3]}] {s3['hits']} | غ {s3['cur']} | ط {s3['longest']} {get_signal(s3['cur'])}\n"
+    # كل عمود: فوقه اسمه + جنبه علامته الخضرا
+    msg += f"{green_mark(s1['cur'])} ع1 [{COL_SHORT[1]}] {s1['hits']} | غ {s1['cur']} | ط {s1['longest']} {green_mark(s1['cur'])}\n"
+    msg += f"{green_mark(s2['cur'])} ع2 [{COL_SHORT[2]}] {s2['hits']} | غ {s2['cur']} | ط {s2['longest']} {green_mark(s2['cur'])}\n"
+    msg += f"{green_mark(s3['cur'])} ع3 [{COL_SHORT[3]}] {s3['hits']} | غ {s3['cur']} | ط {s3['longest']} {green_mark(s3['cur'])}\n"
     msg += "---\n"
     for k in [4,5,6,7,8,9,10]:
         msg += f"غ{k}: {s1['dist'][k]} | {s2['dist'][k]} | {s3['dist'][k]}\n"
     msg += "---\n"
-    best = [f"ع{c}" for c, s in [(1,s1),(2,s2),(3,s3)] if s["cur"] >= 4]
+    best = [f"ع{c} 🟢" for c, s in [(1,s1),(2,s2),(3,s3)] if s["cur"] >= 4]
     if best:
         msg += f"🎯 العب: {' + '.join(best)}"
     else:
-        msg += "⏳ انتظر"
+        msg += "⚪ انتظر - ما في 🟢"
     return msg
 
 def parse_numbers(text: str) -> list[int]:
@@ -182,12 +176,12 @@ def send(chat_id: str, text: str) -> bool:
 
 def help_text() -> str:
     return (f"<b>{BOT_VERSION}</b>\n"
+        f"🟢 = العب هذا العمود | ⚪ = انتظر\n"
         f"ع1: {COL_FULL[1]}\n"
         f"ع2: {COL_FULL[2]}\n"
         f"ع3: {COL_FULL[3]}\n"
-        f"غ = غياب الآن | ط = أطول غياب\n"
+        f"غ = غياب | ط = أطول غياب\n"
         f"غ4: ع1 | ع2 | ع3\n"
-        f"مثال: غ4: 5 | 7 | 3 = ع1 غاب 4 خمس مرات\n"
         f"🟢 28x = علامة خضرا\n"
         f"/cols /all\n/start /help")
 
@@ -196,7 +190,7 @@ def send_green_alert(chat_id: str, green_num: int):
     col = 0
     for c, s in COLS.items():
         if green_num in s: col = c
-    col_txt = f"ع{col} [{COL_SHORT[col]}]" if col else "صفر"
+    col_txt = f"ع{col} [{COL_SHORT[col]}] 🟢" if col else "صفر"
     send(chat_id, f"🟢 {mention}{green_num} 100x | {col_txt}")
 
 def handle_new_history(chat_id: str, numbers: list[int]) -> None:
@@ -219,7 +213,7 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
         if number in s: col = c
     head = f"{get_color_ar(get_color(number))} <b>{number}</b>"
     if col:
-        head += f" = ع{col} [{COL_SHORT[col]}]"
+        head += f" = ع{col} [{COL_SHORT[col]}] {green_mark(get_col_stats(history, col)['cur'])}"
     else:
         head += " = صفر"
     send(chat_id, f"{head}\n\n{format_all_cols(history)}")
