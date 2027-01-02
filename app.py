@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Roulette bot — V532 (نيبر 7 ارقام + الرقم بالنص اخضر)."""
+"""Roulette bot — V532 (عمود 3 فقط - فكرة الغياب)."""
 from __future__ import annotations
 import hmac, html, json, logging, os, re, secrets, sqlite3, time, unicodedata
 from typing import Any
 import requests
 from flask import Flask, abort, request
 
-BOT_VERSION = "V532"
+BOT_VERSION = "V532-COL3"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 DB_FILE = os.getenv("DATABASE_PATH", "roulette.sqlite3")
@@ -22,19 +22,8 @@ HTTP = requests.Session()
 RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
 BLACK_NUMBERS = {2, 4, 6, 8, 10, 11, 13, 15, 17, 20, 22, 24, 26, 28, 29, 31, 33, 35}
 
-# تقسيم النيابر - نبدأ من الصفر - كل نيبر 7 ارقام على ترتيب العجلة
-NEIGHBOURS = {
-    1: [0, 32, 15, 19, 4, 21, 2],
-    2: [25, 17, 34, 6, 27, 13, 36],
-    3: [11, 30, 8, 23, 10, 5, 24],
-    4: [16, 33, 1, 20, 14, 31, 9],
-    5: [22, 18, 29, 7, 28, 12, 35],
-    6: [3, 26],
-}
-NUM_TO_NEIGHBOUR = {}
-for _g, _nums in NEIGHBOURS.items():
-    for _n in _nums:
-        NUM_TO_NEIGHBOUR[_n] = _g
+# ===== عمود 3 فقط =====
+COL3 = {3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36}
 
 def get_color(n: int):
     if n in RED_NUMBERS: return "RED"
@@ -66,111 +55,46 @@ def get_dozen_range(d: int) -> str:
 def format_number_with_line(n: int) -> str:
     return f"{get_color_ar(get_color(n))} <b>{n}</b>\n{get_color_line(n)}"
 
-# V532: الرقم اللي بالنص اخضر
-def get_middle_number(g: int):
-    nums = NEIGHBOURS[g]
-    if len(nums) == 7:
-        return nums[3]
-    return None
-
-def format_neighbour_nums(g: int) -> str:
-    nums = NEIGHBOURS[g]
-    if len(nums) == 7:
-        mid = nums[3]
-        parts = []
-        for i, n in enumerate(nums):
-            if i == 3:
-                parts.append(f"🟢<b>{n}</b>🟢")
-            else:
-                parts.append(str(n))
-        return " - ".join(parts)
-    return " - ".join(map(str, nums))
-
-def format_neighbour_nums_plain(g: int) -> str:
-    return " - ".join(map(str, NEIGHBOURS[g]))
-
 def get_window(history: list[int]):
     return history[-WINDOW:] if len(history) > WINDOW else history
 
-def get_neighbour(n: int) -> int:
-    return NUM_TO_NEIGHBOUR.get(n, 0)
-
-def get_neighbour_stats(history: list[int]):
+def get_col3_stats(history: list[int]):
     h = get_window(history)
-    stats = {}
-    for g in range(1, 7):
-        total = 0; same = 0
-        for i in range(len(h) - 1):
-            if get_neighbour(h[i]) == g:
-                total += 1
-                if get_neighbour(h[i + 1]) == g:
-                    same += 1
-        rate = (same / total * 100) if total else 0
-        stats[g] = {"total": total, "same": same, "rate": rate}
-    return stats
+    cur_gap = 0
+    for i in range(len(h)-1, -1, -1):
+        if h[i] in COL3: break
+        cur_gap += 1
+    gaps = []
+    cur = 0
+    for n in h:
+        if n in COL3:
+            gaps.append(cur); cur = 0
+        else:
+            cur += 1
+    longest = max(gaps) if gaps else 0
+    dist = {4:0, 5:0, 6:0, 7:0, 8:0, 9:0, 10:0}
+    for g in gaps:
+        if g in dist: dist[g] += 1
+    hits = sum(1 for n in h if n in COL3)
+    return {"cur": cur_gap, "longest": longest, "dist": dist, "gaps": gaps, "hits": hits, "total": len(h)}
 
-def get_strong_neighbour(history: list[int]):
-    stats = get_neighbour_stats(history)
-    # نيبر واحد قوي بس: الاعلى نسبة رجوع على نفسه
-    strong = max(range(1, 7), key=lambda g: (stats[g]["rate"], stats[g]["same"]))
-    return strong, stats
-
-def get_transitions(history: list[int], g: int):
-    h = get_window(history)
-    counts: dict[int, int] = {}
-    for i in range(len(h) - 1):
-        if get_neighbour(h[i]) == g:
-            nxt = get_neighbour(h[i + 1])
-            counts[nxt] = counts.get(nxt, 0) + 1
-    sorted_counts = sorted(counts.items(), key=lambda x: -x[1])
-    return sorted_counts
-
-def get_top_destination(history: list[int], g: int):
-    trans = get_transitions(history, g)
-    if not trans:
-        return None, 0, []
-    return trans[0][0], trans[0][1], trans
-
-def format_strong_info(history: list[int]) -> str:
-    strong, stats = get_strong_neighbour(history)
-    top_dest, top_count, trans = get_top_destination(history, strong)
-    mid = get_middle_number(strong)
-    lines = []
-    for g in range(1, 7):
-        s = stats[g]
-        mark = " 🔥 القوي" if g == strong else ""
-        lines.append(f"نيبر {g}: {format_neighbour_nums(g)} | {s['same']}/{s['total']} = {s['rate']:.1f}%{mark}")
-    msg = f"<b>النيبر القوي (اخر {WINDOW} لفة): نيبر {strong} 🔥</b>\n{format_neighbour_nums(strong)}"
-    if mid is not None:
-        msg += f"\n🟢 الرقم اللي بالنص: <b>{mid}</b> 🟢"
-    msg += "\n\n" + "\n".join(lines)
-    if top_dest is not None:
-        msg += f"\n\n<b>بعد ما يطيح نيبر {strong}، اكثر شي يروح لـ:</b>\n🔥 <b>نيبر {top_dest}</b> 👉 {top_count} مرة\n{format_neighbour_nums(top_dest)}"
-        if len(trans) > 1:
-            msg += "\n\n<b>كل الوجهات بعد نيبر القوي:</b>"
-            for dest, cnt in trans:
-                msg += f"\nنيبر {dest}: {cnt} مرة - {format_neighbour_nums(dest)}"
-    return msg
-
-def format_neighbour_for_number(n: int, history: list[int]) -> str:
-    strong, stats = get_strong_neighbour(history)
-    g = get_neighbour(n)
-    s = stats[g]
-    if g != strong:
-        return (f"❌ <b>{n} من نيبر {g}</b>\n{format_neighbour_nums(g)}\n"
-                f"هذا مو النيبر القوي - النيبر القوي: <b>نيبر {strong} 🔥</b>\n{format_neighbour_nums(strong)}\n\n"
-                f"نيبر {g}: {s['same']}/{s['total']} = {s['rate']:.1f}%")
-    top_dest, top_count, trans = get_top_destination(history, g)
-    mid = get_middle_number(g)
-    msg = (f"✅ <b>{n} من النيبر القوي 🔥</b>\n"
-           f"<b>نيبر {g}:</b> {format_neighbour_nums(g)}\n")
-    if mid is not None:
-        msg += f"🟢 الرقم اللي بالنص: <b>{mid}</b> 🟢\n"
-    msg += f"📊 طاح {s['total']} مرة، رجع على نفسه {s['same']} مرة = {s['rate']:.1f}%\n\n"
-    if top_dest is not None:
-        msg += f"<b>بعد ما يطيح نيبر {g}، اكثر شي يروح لـ:</b>\n🔥 <b>نيبر {top_dest}</b> 👉 {top_count} مرة\n{format_neighbour_nums(top_dest)}\n\n<b>كل الوجهات:</b>"
-        for dest, cnt in trans:
-            msg += f"\nنيبر {dest}: {cnt} مرة"
+def format_col3_info(history: list[int]) -> str:
+    s = get_col3_stats(history)
+    msg = f"<b>📊 عمود 3 (اخر {WINDOW} لفة):</b>\n"
+    msg += "3 - 6 - 9 - 12 - 15 - 18 - 21 - 24 - 27 - 30 - 33 - 36\n\n"
+    msg += f"طاح: <b>{s['hits']}</b> مرة من {s['total']}\n"
+    msg += f"الغياب الحالي: <b>{s['cur']} لفة</b>\n"
+    msg += f"أطول غياب: <b>{s['longest']} لفة</b>\n\n"
+    msg += "<b>توزيع الغيابات:</b>\n"
+    for k in [4,5,6,7,8,9,10]:
+        msg += f"غياب {k}: {s['dist'][k]} مرة\n"
+    msg += "\n"
+    if s['cur'] >= 4 and s['cur'] <= 6:
+        msg += f"🎯 <b>العب عمود 3 الآن - غايب {s['cur']} لفات</b>\nالغياب 4 و 5 و 6 هو العادي وغالبا يرجع"
+    elif s['cur'] > 6:
+        msg += f"🔥 <b>غياب طويل {s['cur']} - العب عمود 3</b>"
+    else:
+        msg += f"⏳ <b>انتظر - الغياب {s['cur']} بس، لسا بدري</b>"
     return msg
 
 def parse_numbers(text: str) -> list[int]:
@@ -252,33 +176,26 @@ def send(chat_id: str, text: str) -> bool:
 
 def help_text() -> str:
     return (f"<b>بوت الروليت — {BOT_VERSION}</b>\n\n"
-        f"✅ الفكرة: نيبر واحد قوي بس - كل نيبر 7 ارقام\n"
-        f"نيبر 1: {format_neighbour_nums(1)}\n"
-        f"نيبر 2: {format_neighbour_nums(2)}\n"
-        f"نيبر 3: {format_neighbour_nums(3)}\n"
-        f"نيبر 4: {format_neighbour_nums(4)}\n"
-        f"نيبر 5: {format_neighbour_nums(5)}\n"
-        f"نيبر 6: {format_neighbour_nums(6)}\n\n"
-        f"🟢 الرقم اللي بالنص (الرابع) يكون اخضر\n"
-        f"من اخر {WINDOW} لفة، اي نيبر يرجع على نفسه اكثر = النيبر القوي 🔥\n"
-        f"وبعد ما يطيح النيبر القوي، يقول لك وين يروح اكثر شي\n\n"
+        f"✅ الفكرة: عمود 3 بس - فكرة الغياب\n"
+        f"عمود 3: 3 - 6 - 9 - 12 - 15 - 18 - 21 - 24 - 27 - 30 - 33 - 36\n\n"
+        f"إذا غاب عمود 3 4 لفات أو أكثر = إشارة العب عمود 3 🎯\n"
+        f"الغياب 4 = 12 مرة، 5 = 9 مرات، 6 = 7 مرات (من تحليلك)\n\n"
         f"🟢 علامة خضرا: ارسل الرقم مع x مثال: 28x\n\n"
         f"1) أرسل السجل كاملاً ({WINDOW} لفة)\n"
         f"2) بعدها كل لفة كرقم واحد\n"
-        f"3) /all = النيبر القوي + وين يروح اكثر شي\n"
-        f"4) /went 20 = شنو نيبر 20 ووين يروح\n"
-        f"5) /strong = شنو النيبر القوي الحين\n\n/start /all /strong /help")
+        f"3) /col3 = حالة عمود 3\n"
+        f"4) /all = حالة عمود 3\n\n/start /all /col3 /help")
 
 def send_green_alert(chat_id: str, green_num: int):
     mention = f"@{MENTION_USER} " if MENTION_USER else ""
     dz = get_dozen(green_num); dz_name = get_dozen_name(dz) if dz != 0 else "صفر"; dz_ex = get_dozen_range(dz) if dz != 0 else ""
-    g = get_neighbour(green_num)
-    send(chat_id, f"🟢🟢🟢🟢🟢🟢🟢🟢\n<b>{mention}تنبيه علامة خضرا!</b>\n🟢🟢🟢🟢🟢🟢🟢🟢\n\n{format_number_with_line(green_num)}\n\n📍 <b>الرقم:</b> {green_num} عليه علامة خضرا 100x\n📦 <b>دزينته:</b> الدزينة {dz_name} ({dz_ex})\n🧭 <b>نيبره:</b> نيبر {g} - {format_neighbour_nums(g)}\n\n👉 <b>انتبه! العلامة الخضرا طاحت على {green_num}</b>\n{mention}")
+    col = "عمود 3 ✅" if green_num in COL3 else "مو عمود 3"
+    send(chat_id, f"🟢🟢🟢🟢🟢🟢🟢🟢\n<b>{mention}تنبيه علامة خضرا!</b>\n🟢🟢🟢🟢🟢🟢🟢🟢\n\n{format_number_with_line(green_num)}\n\n📍 <b>الرقم:</b> {green_num} عليه علامة خضرا 100x\n📦 <b>دزينته:</b> الدزينة {dz_name} ({dz_ex})\n📊 <b>عموده:</b> {col}\n\n👉 <b>انتبه! العلامة الخضرا طاحت على {green_num}</b>\n{mention}")
 
 def handle_new_history(chat_id: str, numbers: list[int]) -> None:
     save_user(chat_id, history=numbers)
-    send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 {len(numbers)} لفة (يحسب من اخر {WINDOW})\n⏳ جاري حساب النيبر القوي...")
-    send(chat_id, format_strong_info(numbers))
+    send(chat_id, f"<b>{BOT_VERSION} — تم التفعيل</b>\n📚 {len(numbers)} لفة (يحسب من اخر {WINDOW})\n⏳ جاري حساب عمود 3...")
+    send(chat_id, format_col3_info(numbers))
 
 def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = False) -> None:
     if not claim_update(update_id):
@@ -290,16 +207,14 @@ def handle_spin(chat_id: str, update_id: str, number: int, is_green: bool = Fals
     if is_green: send_green_alert(chat_id, number)
     history = history_before + [number]
     save_user(chat_id, history=history)
-    strong, _ = get_strong_neighbour(history_before)
-    g = get_neighbour(number)
-    is_strong = (g == strong)
-    msg = f"{format_number_with_line(number)}\n✅ {number} (نيبر {g})"
-    if is_strong:
-        msg += f"\n🔥 <b>هذا النيبر القوي!</b>"
+    is_col3 = number in COL3
+    msg = f"{format_number_with_line(number)}\n✅ {number}"
+    if is_col3:
+        msg += "\n🎯 <b>هذا عمود 3!</b>"
     else:
-        msg += f"\n❌ هذا مو النيبر القوي - النيبر القوي: نيبر {strong}"
-    msg += f"\n\n{format_neighbour_for_number(number, history_before)}"
-    msg += f"\n\n📩 لتشوف النيبر القوي ارسل /strong"
+        msg += "\n❌ هذا مو عمود 3"
+    msg += f"\n\n{format_col3_info(history)}"
+    msg += f"\n\n📩 لتشوف عمود 3 ارسل /col3"
     send(chat_id, msg)
 
 def process(message: dict[str, Any], update_id: str) -> None:
@@ -310,25 +225,11 @@ def process(message: dict[str, Any], update_id: str) -> None:
     if text in ("/start", "/help"):
         if text == "/start": reset_user(chat_id)
         send(chat_id, help_text()); return
-    if text.lower().startswith("/went"):
-        parts = text.split()
-        if len(parts) == 2 and parts[1].isdigit():
-            n = int(parts[1])
-            if 0 <= n <= 36:
-                user = get_user(chat_id); history = json.loads(user["history"])
-                if len(history) < 10:
-                    send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
-                send(chat_id, format_neighbour_for_number(n, history)); return
-        send(chat_id, "استخدم: /went 20"); return
     user = get_user(chat_id); history = json.loads(user["history"])
-    if text == "/strong":
+    if text == "/col3" or text == "/all" or text == "/status":
         if len(history) < 10:
             send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
-        send(chat_id, format_strong_info(history)); return
-    if text == "/all" or text == "/status":
-        if len(history) < 10:
-            send(chat_id, f"{BOT_VERSION}: أرسل السجل أولاً."); return
-        send(chat_id, format_strong_info(history)); return
+        send(chat_id, format_col3_info(history)); return
     greens = parse_green(text)
     try: numbers = parse_numbers(text)
     except ValueError as e: send(chat_id, f"⚠️ {BOT_VERSION}: {html.escape(str(e))}"); return
